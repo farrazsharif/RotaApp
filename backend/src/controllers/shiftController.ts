@@ -658,6 +658,17 @@ export async function deleteShift(req: AuthRequest, res: Response) {
     if (billed > 0) {
       return res.status(400).json({ error: 'One or more of these visits are already on an invoice — cancel them instead of deleting.' });
     }
+    // A visit somebody CLOCKED INTO is not a rota mistake, it is a record of
+    // care delivered and hours worked. Deleting it would take the carer's pay
+    // and the evidence that the person was visited with it, and neither is
+    // ours to remove on a tidy-up. Cancelling keeps the record and marks what
+    // happened, which is what that case wants.
+    const worked = await prisma.clockRecord.count({ where: { shiftId: { in: idsToCancel } } });
+    if (worked > 0) {
+      return res.status(400).json({
+        error: 'A carer has already clocked into one or more of these visits, so they are a record of care given. Cancel them instead of deleting.',
+      });
+    }
     // Snapshot the full visit rows (scalars + cover carers) BEFORE deleting, so
     // the delete can be undone from the audit log by re-creating them verbatim.
     const toRestore = await prisma.shift.findMany({
@@ -676,8 +687,24 @@ export async function deleteShift(req: AuthRequest, res: Response) {
       coverCarerIds: s.coverCarers.map((c) => c.id),
     }));
 
-    // Reminder rows have no FK, so clear them explicitly. Handovers cascade;
-    // call/clock/invoice links are SetNull per the schema.
+    // Take the visit's own records with it. Nobody clocked in (guarded above),
+    // so anything written against it is a draft or a mistake, and leaving it
+    // behind with shiftId NULL is worse than removing it: an orphaned log
+    // belongs to no visit anybody can open, and an orphaned clock record still
+    // counts towards somebody's hours.
+    //
+    // Incidents and financial transactions are deliberately NOT removed. They
+    // reference a visit but do not belong to it - an accident still happened,
+    // and money still moved, whatever became of the rota entry. Those keep the
+    // existing SetNull and simply lose the link.
+    const [logs, support, charts] = await prisma.$transaction([
+      prisma.callLog.deleteMany({ where: { shiftId: { in: idsToCancel } } }),
+      prisma.supportLogEntry.deleteMany({ where: { shiftId: { in: idsToCancel } } }),
+      prisma.careChartEntry.deleteMany({ where: { shiftId: { in: idsToCancel } } }),
+    ]);
+    const removed = logs.count + support.count + charts.count;
+    // Reminder rows have no FK, so clear them explicitly. Handovers and
+    // resident slots cascade.
     await prisma.shiftReminder.deleteMany({ where: { shiftId: { in: idsToCancel } } });
     await prisma.shift.deleteMany({ where: { id: { in: idsToCancel } } });
     if (shift.seriesId && scope === 'future') {
@@ -692,7 +719,13 @@ export async function deleteShift(req: AuthRequest, res: Response) {
       emitToUser(shift.userId, 'notification', notification);
       await sendPushToUser(shift.userId, { title: notification.title, body: message });
     }
-    await logAudit(req, 'SHIFT_DELETED', auditTarget, `Visit deleted${auditScope}`, { shifts: undoShifts });
+    await logAudit(
+      req,
+      'SHIFT_DELETED',
+      auditTarget,
+      `Visit deleted${auditScope}${removed ? ` · ${removed} attached record(s) removed with it` : ''}`,
+      { shifts: undoShifts },
+    );
     return res.json({ message: 'Deleted', count: idsToCancel.length, deleted: true });
   }
 
