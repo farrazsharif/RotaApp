@@ -305,6 +305,25 @@ async function validateSlots(siteId: string, slots: unknown): Promise<{ ok: Slot
   return { ok: cleaned };
 }
 
+// How many PEOPLE a house visit needs.
+//
+// One carer can cover two residents, and each resident has their own line, so
+// counting LINES said "Triple cover" on a house staffed by two. That number is
+// the funded staffing level and drives the short-staffed warnings, so it was
+// marking a properly staffed visit as under-covered - and a warning that cries
+// wolf is worse than no warning.
+//
+// Derived here rather than trusted from the request: the browser can be a
+// stale tab, and the API can be called directly. The slots are the truth.
+//
+// An UNFILLED line counts as one more carer still needed - it is a gap waiting
+// to be filled, not a free one.
+function houseCover(slotInputs: Array<{ userId?: string | null }>): number {
+  const named = new Set(slotInputs.filter((sl) => sl.userId).map((sl) => sl.userId));
+  const unfilled = slotInputs.filter((sl) => !sl.userId).length;
+  return Math.max(1, named.size + unfilled);
+}
+
 export async function createShift(req: AuthRequest, res: Response) {
   const { userId, serviceUserId, siteId, slots, date, startTime, endTime, visitName, cover, coverCarerIds, role, notes, repeat, runId, givesMedication } = req.body;
   if (!date || !startTime || !endTime) {
@@ -349,7 +368,7 @@ export async function createShift(req: AuthRequest, res: Response) {
     // Kept in step with the slots so everything that reads `cover` (coverage
     // tiles, "needs staff", the carer app's head count) keeps working without
     // knowing about houses.
-    cover: house ? slotInputs.length : Number(cover) || 1,
+    cover: house ? houseCover(slotInputs) : Number(cover) || 1,
     role: role || null,
     notes: notes || null,
     givesMedication: givesMedication !== false,
@@ -823,7 +842,7 @@ export async function setResidentSlots(req: AuthRequest, res: Response) {
   }
   // `cover` mirrors the slot count so everything reading it — coverage tiles,
   // "needs staff", the carer app's head count — keeps working unchanged.
-  await prisma.shift.updateMany({ where: { id: { in: ids } }, data: { cover: slotInputs.length } });
+  await prisma.shift.updateMany({ where: { id: { in: ids } }, data: { cover: houseCover(slotInputs) } });
 
   await logAudit(req, 'SHIFT_SLOTS_SET', shift.visitName || 'House visit', `${slotInputs.length} carer slot(s) across ${ids.length} visit(s)`);
   if (req.user!.companyId) emitToCompany(req.user!.companyId, 'data:changed', { resource: '/api/shifts' });
