@@ -93,7 +93,21 @@ export default function HouseStaffing({ residents, staff, slots, onChange, disab
     );
   }
 
-  const totalCarers = slots.length;
+  // How many PEOPLE are on shift, not how many resident lines there are.
+  //
+  // Three residents can be covered by two carers - one of them looks after
+  // two - and the same carer may hold more than one line. Counting lines said
+  // "3 carers on shift" when two people were in the building, and that number
+  // becomes the visit's funded staffing level, so it also drove the
+  // short-staffed warnings off a figure nobody had staffed to.
+  //
+  // An UNASSIGNED line still counts as one more carer needed: it is a gap
+  // waiting to be filled, not a free one.
+  const totalCarers = (() => {
+    const named = new Set(slots.filter((sl) => sl.userId).map((sl) => sl.userId));
+    const unfilled = slots.filter((sl) => !sl.userId).length;
+    return named.size + unfilled;
+  })();
   const unfilled = slots.filter((s) => !s.userId).length;
 
   return (
@@ -175,8 +189,10 @@ export default function HouseStaffing({ residents, staff, slots, onChange, disab
       })}
 
       <p className="text-xs text-gray-500">
-        A carer placed with one resident can still log for any resident in the house — this sets the
-        funded staffing level, not who may write a record.
+        A carer placed with one resident can still log for any OTHER resident listed here — this sets the
+        funded staffing level, not who may write a record. But a resident with no line is not on the visit
+        at all and cannot be recorded for, so list everyone being supported, even where one carer covers
+        two of them.
       </p>
       <p className="text-xs text-gray-500">
         Leave a carer's times blank and they work the visit's own hours

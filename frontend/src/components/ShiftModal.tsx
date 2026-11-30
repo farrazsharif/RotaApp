@@ -472,7 +472,11 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
       startTime: values.startTime,
       endTime: values.endTime,
       visitName: values.visitName || undefined,
-      cover: house ? slots.length : Number(values.cover) || 1,
+      // Distinct carers, not resident lines - one carer can cover two
+      // residents, and cover is the funded staffing level. See HouseStaffing.
+      cover: house
+        ? new Set(slots.filter((sl) => sl.userId).map((sl) => sl.userId)).size + slots.filter((sl) => !sl.userId).length
+        : Number(values.cover) || 1,
       coverCarerIds: house ? [] : coverCarerIds.slice(0, Math.max(0, (Number(values.cover) || 1) - 1)).filter(Boolean),
       role: values.role || undefined,
       notes: values.notes || undefined,
