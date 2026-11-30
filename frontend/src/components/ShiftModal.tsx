@@ -1063,29 +1063,57 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
                 <input type="time" {...register('endTime', { required: true })} className="input" />
               </div>
 
-              <div>
-                <label className="label">Service User (Patient) *</label>
-                <input type="hidden" {...register('serviceUserId', { required: true })} />
-                <SearchableSelect
-                  value={watch('serviceUserId') ?? ''}
-                  onChange={(v) => setValue('serviceUserId', v, { shouldValidate: true })}
-                  options={serviceUsers.map((su) => ({ value: su.id, label: `${su.firstName} ${su.lastName}${su.postcode ? ` — ${su.postcode}` : ''}` }))}
-                  placeholder="Select a patient…"
-                  className="w-full"
-                />
-                {errors.serviceUserId && <p className="text-xs text-red-500 mt-1">Required</p>}
-              </div>
+              {/* A house visit has no single client — it has residents, each with
+                  their own line. The manager's edit view only ever drew the
+                  one-client form, so opening a house visit showed an empty
+                  "Select a patient" and a carer checklist that does not apply to
+                  it, while the actual staffing was invisible and uneditable. */}
+              {target === 'house' ? (
+                <div>
+                  <label className="label">House</label>
+                  <p className="text-sm text-gray-800 mb-3">
+                    {houses.find((h) => h.id === houseSiteId)?.name || 'Supported Living house'}
+                  </p>
+                  <HouseStaffing
+                    residents={houseResidents}
+                    staff={users}
+                    slots={slots}
+                    onChange={(next) => { setSlots(next); setHouseError(null); }}
+                    visitStart={watchedStart}
+                    visitEnd={watchedEnd}
+                  />
+                  {houseError && <p className="text-xs text-red-500 mt-1">{houseError}</p>}
+                </div>
+              ) : (
+                <div>
+                  <label className="label">Service User (Patient) *</label>
+                  <input type="hidden" {...register('serviceUserId', { required: target === 'client' })} />
+                  <SearchableSelect
+                    value={watch('serviceUserId') ?? ''}
+                    onChange={(v) => setValue('serviceUserId', v, { shouldValidate: true })}
+                    options={serviceUsers.map((su) => ({ value: su.id, label: `${su.firstName} ${su.lastName}${su.postcode ? ` — ${su.postcode}` : ''}` }))}
+                    placeholder="Select a patient…"
+                    className="w-full"
+                  />
+                  {errors.serviceUserId && <p className="text-xs text-red-500 mt-1">Required</p>}
+                </div>
+              )}
 
               {renderVisitNamePicker(false)}
 
-              <div>
-                <label className="label">Cover</label>
-                <select {...register('cover', { valueAsNumber: true })} className="input">
-                  <option value={1}>Single cover (1 carer)</option>
-                  <option value={2}>Double cover (2 carers)</option>
-                  <option value={3}>Triple cover (3 carers)</option>
-                </select>
-              </div>
+              {/* On a house visit the staffing level comes FROM the resident
+                  lines, so a dropdown here would just let somebody set a number
+                  that contradicts them. */}
+              {target !== 'house' && (
+                <div>
+                  <label className="label">Cover</label>
+                  <select {...register('cover', { valueAsNumber: true })} className="input">
+                    <option value={1}>Single cover (1 carer)</option>
+                    <option value={2}>Double cover (2 carers)</option>
+                    <option value={3}>Triple cover (3 carers)</option>
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="label">Position / Role</label>
