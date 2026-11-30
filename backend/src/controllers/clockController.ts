@@ -455,9 +455,16 @@ export async function clockOut(req: AuthRequest, res: Response) {
   if (record.shiftId) {
     const shift = await prisma.shift.findUnique({
       where: { id: record.shiftId },
-      select: { serviceUser: { select: { careType: true } } },
+      select: { siteId: true, serviceUser: { select: { careType: true } } },
     });
-    if (shift?.serviceUser?.careType === 'SUPPORTED_LIVING') {
+    // A HOUSE visit has no single client - it has a site - so asking its
+    // serviceUser for a careType got null and fell through to demanding a call
+    // log signature. Supported living is logged in a running Support Log and
+    // has no call log at all, so a carer who had written their support log was
+    // told to sign something that does not exist for that kind of visit, and
+    // could not clock out. A visit against a house IS supported living.
+    const supportedLiving = !!shift?.siteId || shift?.serviceUser?.careType === 'SUPPORTED_LIVING';
+    if (supportedLiving) {
       const entries = await prisma.supportLogEntry.count({ where: { shiftId: record.shiftId } });
       if (entries === 0) {
         return res.status(400).json({ error: 'Add a support log entry before clocking out' });
