@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { shiftsApi, CreateShiftData, AssignUndo } from '../api/shifts';
@@ -331,6 +331,39 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
   // Staffing a house visit is its own call: it rewrites a set of rows rather
   // than patching fields, and can be applied across the series.
   const [houseError, setHouseError] = useState<string | null>(null);
+  // A house visit's own hours are the hours it is STAFFED for.
+  //
+  // The carers on a house work staggered shifts - 07:00-15:00 and 14:00-22:00
+  // on the same house - and each slot carries its own times. The visit's own
+  // start and end were left at the form's 09:00-17:00 default and never
+  // followed them, so a house covered from seven in the morning until ten at
+  // night was recorded as a nine-to-five.
+  //
+  // That is worse than a wrong label. ownerShiftIdForDose decides which visit
+  // a medication dose belongs to from the visit's start and end, so an evening
+  // dose on a house staffed until 22:00 was being measured against a visit
+  // that, as far as the software knew, finished at five.
+  //
+  // Derived only when it CAN be: every slot timed, and none of them crossing
+  // midnight. An overnight slot has no meaningful "earliest start, latest end"
+  // and guessing one would move doses to the wrong visit, so those are left
+  // for a human to set.
+  const slotSpan = useMemo(() => {
+    if (target !== 'house') return null;
+    const timed = slots.filter((sl) => sl.startTime && sl.endTime);
+    if (timed.length === 0 || timed.length !== slots.length) return null;
+    if (timed.some((sl) => sl.endTime! <= sl.startTime!)) return null; // overnight
+    const start = timed.map((sl) => sl.startTime!).sort()[0];
+    const end = timed.map((sl) => sl.endTime!).sort().slice(-1)[0];
+    return { start, end };
+  }, [target, slots]);
+
+  useEffect(() => {
+    if (!slotSpan) return;
+    if (watchedStart !== slotSpan.start) setValue('startTime', slotSpan.start);
+    if (watchedEnd !== slotSpan.end) setValue('endTime', slotSpan.end);
+  }, [slotSpan, watchedStart, watchedEnd, setValue]);
+
   const slotsMut = useMutation({
     mutationFn: ({ id, slots: body }: { id: string; slots: SlotDraft[] }) =>
       shiftsApi.setResidentSlots(id, { slots: body }),
@@ -599,6 +632,14 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
           </div>
           {watchedStart && watchedEnd && (
             <p className="text-sm text-gray-600 -mt-1">Duration: <span className="font-medium text-gray-800">{durationLabel(watchedStart, watchedEnd)}</span></p>
+          )}
+          {/* Said out loud. A time field that changes itself while somebody is
+              looking at it is its own kind of bug, even when the new value is
+              the right one. */}
+          {slotSpan && (
+            <p className="text-xs text-blue-700 -mt-1">
+              Set from the carers below — earliest start to latest finish. Change a carer&apos;s hours and this follows.
+            </p>
           )}
 
           {target !== 'house' && (
