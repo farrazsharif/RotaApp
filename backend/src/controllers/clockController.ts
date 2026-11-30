@@ -465,8 +465,20 @@ export async function clockOut(req: AuthRequest, res: Response) {
     // could not clock out. A visit against a house IS supported living.
     const supportedLiving = !!shift?.siteId || shift?.serviceUser?.careType === 'SUPPORTED_LIVING';
     if (supportedLiving) {
+      // A support log entry is what this SHOULD be, but the shipped carer app
+      // decides a visit is supported living from serviceUser.careType - which
+      // is null on a house visit - so on 1.0.5 it shows those carers the call
+      // log instead. Demanding the one thing their app will not let them write
+      // strands them mid-shift with no way out.
+      //
+      // So either satisfies it until 1.0.6 is on phones: the record of the
+      // visit exists, which is the point. Drop the call-log half once the app
+      // that writes support logs for house visits is everywhere.
       const entries = await prisma.supportLogEntry.count({ where: { shiftId: record.shiftId } });
-      if (entries === 0) {
+      const notes = entries === 0
+        ? await prisma.callLog.count({ where: { shiftId: record.shiftId } })
+        : 0;
+      if (entries === 0 && notes === 0) {
         return res.status(400).json({ error: 'Add a support log entry before clocking out' });
       }
     } else {

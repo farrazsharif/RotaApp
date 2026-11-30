@@ -523,7 +523,12 @@ export default function CallDetail() {
   const finCanSubmit = !!finDesc.trim() && finHasAmount && finSignatureOk && !financeMut.isPending;
 
   // Supported-living running support log for this visit.
-  const isSLClient = shift?.serviceUser?.careType === 'SUPPORTED_LIVING';
+  // A HOUSE visit has no serviceUser of its own - the residents are in the
+  // slots - so asking its careType got null and the app showed these carers
+  // the call log instead of the support log. The server expects a support
+  // log for a house visit, so the two disagreed and the carer could not
+  // clock out. A visit against a house IS supported living.
+  const isSLClient = !!shift?.siteId || shift?.serviceUser?.careType === 'SUPPORTED_LIVING';
   const { data: supportLog = [] } = useQuery({
     queryKey: ['support-log', shift?.id],
     queryFn: () => supportLogApi.list(shift!.id),
@@ -567,7 +572,7 @@ export default function CallDetail() {
   const autoText = composeAuto(tickList);
   // Supported-living client → offer the support-domain chips and fold a summary
   // line into the saved note so the office/history shows what was supported.
-  const isSL = shift?.serviceUser?.careType === 'SUPPORTED_LIVING';
+  const isSL = !!shift?.siteId || shift?.serviceUser?.careType === 'SUPPORTED_LIVING';
   const slAutoText = isSL && supportKeys.length ? `Supported with: ${supportKeys.map(domainLabel).join(', ')}.` : '';
   const toggleDomain = (key: string) =>
     setSupportKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
