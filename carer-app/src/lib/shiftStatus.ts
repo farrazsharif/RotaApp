@@ -48,6 +48,26 @@ export function shiftTitle(shift: Shift): string {
 // two-person task alone — so anywhere a visit is shown, short staffing is
 // called out rather than left to be inferred from a head-count badge.
 export function staffing(shift: Shift): { assigned: number; needed: number; short: boolean } {
+  // A house visit carries its carers in the resident slots, NOT in userId /
+  // coverCarers, both of which are empty on one. Counting only those said
+  // "0 of 3 booked so far" on a house that had two carers named on it and
+  // listed further up the very same screen.
+  //
+  // Both figures are derived from the slots rather than read from shift.cover,
+  // mirroring houseCover() on the server. A visit saved before that landed
+  // still has the old line-count stored against it, and a stored number is
+  // only as good as the last time somebody re-saved the visit.
+  //
+  // One carer covering two residents is one carer; an unfilled line is a gap
+  // that still needs somebody.
+  const slots = shift.residentSlots ?? [];
+  if (shift.siteId && slots.length > 0) {
+    const named = new Set(slots.filter((sl) => sl.userId).map((sl) => sl.userId));
+    const unfilled = slots.filter((sl) => !sl.userId).length;
+    const assigned = named.size;
+    const needed = Math.max(1, named.size + unfilled);
+    return { assigned, needed, short: assigned < needed };
+  }
   const assigned = (shift.userId ? 1 : 0) + (shift.coverCarers?.length ?? 0);
   const needed = shift.cover || 1;
   return { assigned, needed, short: assigned < needed };
