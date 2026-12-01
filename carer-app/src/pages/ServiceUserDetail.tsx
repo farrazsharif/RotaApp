@@ -180,7 +180,7 @@ export default function ServiceUserDetail() {
                 looking at. Silent only when "None known" was actually chosen. */}
             {hasAllergies(su.allergies) ? (
               <div className="rounded-xl bg-red-50 border border-red-300 p-3">
-                <p className="text-xs font-bold uppercase tracking-wide text-red-700">\u26a0 Allergies</p>
+                <p className="text-xs font-bold uppercase tracking-wide text-red-700">⚠️ Allergies</p>
                 <p className="text-base font-bold text-gray-900">{su.allergies}</p>
               </div>
             ) : !allergyRecorded(su.allergies) ? (
@@ -200,7 +200,7 @@ export default function ServiceUserDetail() {
 
             {(parseComms(su.communicationNeeds).length > 0 || su.communicationNotes) && (
               <div className="rounded-xl bg-blue-50 border border-blue-200 p-3">
-                <p className="text-xs font-bold uppercase tracking-wide text-blue-700">\U0001f4ac Communication</p>
+                <p className="text-xs font-bold uppercase tracking-wide text-blue-700">💬 Communication</p>
                 {parseComms(su.communicationNeeds).length > 0 && (
                   <p className="text-sm font-semibold text-gray-900">
                     {parseComms(su.communicationNeeds).map(commsLabel).join(' \u00b7 ')}

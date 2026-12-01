@@ -908,9 +908,9 @@ export default function CallDetail() {
     const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
     return (
       <Layout title="Call">
-        <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-sm font-medium text-blue-600">\u2039 Back</button>
+        <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-sm font-medium text-blue-600">‹ Back</button>
         <div className="mt-6 rounded-2xl bg-white border border-gray-200 p-5 text-center">
-          <p className="text-3xl mb-2">{offline ? '\U0001f4e1' : '\u26a0\ufe0f'}</p>
+          <p className="text-3xl mb-2">{offline ? '📡' : '\u26a0\ufe0f'}</p>
           <p className="font-semibold text-gray-800">
             {offline ? 'Can\u2019t open this visit offline' : 'Could not load this visit'}
           </p>
@@ -1111,7 +1111,7 @@ export default function CallDetail() {
               stays quiet, and a blank says so rather than implying safety. */}
           {hasAllergies(su?.allergies) && (
             <div className="mt-2 rounded-lg bg-red-50 border border-red-300 px-3 py-2">
-              <p className="text-xs font-bold uppercase tracking-wide text-red-700">\u26a0 Allergies</p>
+              <p className="text-xs font-bold uppercase tracking-wide text-red-700">⚠️ Allergies</p>
               <p className="text-sm font-semibold text-red-900">{su?.allergies}</p>
             </div>
           )}
@@ -1125,7 +1125,7 @@ export default function CallDetail() {
           )}
           {parseComms(su?.communicationNeeds).length > 0 && (
             <p className="mt-2 text-xs text-blue-800">
-              \U0001f4ac {parseComms(su?.communicationNeeds).map(commsLabel).join(' \u00b7 ')}
+              💬 {parseComms(su?.communicationNeeds).map(commsLabel).join(' \u00b7 ')}
             </p>
           )}
           {su?.address && (
