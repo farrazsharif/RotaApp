@@ -245,7 +245,14 @@ async function dosesAnsweredFor(shiftId: string | null, userId: string): Promise
     where: { id: shiftId },
     select: {
       siteId: true,
-      residentSlots: { select: { userId: true, serviceUserId: true, serviceUser: { select: { firstName: true, lastName: true } } } },
+      startTime: true,
+      endTime: true,
+      residentSlots: {
+        select: {
+          userId: true, serviceUserId: true, startTime: true, endTime: true,
+          serviceUser: { select: { firstName: true, lastName: true } },
+        },
+      },
     },
   });
   if (!shift) return [];
@@ -254,13 +261,58 @@ async function dosesAnsweredFor(shiftId: string | null, userId: string): Promise
   // A carer can hold more than one slot on a house shift, so this is every
   // resident they are covering — named, because "Paracetamol (08:00)" on its
   // own is no use in a house of four.
+  const mySlots = shift.residentSlots.filter((sl) => sl.userId === userId);
+
+  // ...and only the doses due while THIS carer is actually in the building.
+  //
+  // A house visit is one shift spanning the whole day, staffed by carers on
+  // staggered shifts. Every dose of that day belongs to the visit, so a carer
+  // working 08:00-18:00 was being held at the door by a dose due at 19:50 -
+  // one that belongs to the carer coming on after them. The only ways out were
+  // to give it nearly two hours early or to record something untrue, and a gate
+  // that can only be cleared by falsifying a MAR is worse than no gate.
+  //
+  // Their own hours, earliest start to latest end across their slots, falling
+  // back to the visit's own span when the office hasn't staggered them.
+  //
+  // The fallback matters as much as the slots. A dose due after the visit ENDS
+  // is assigned to it by the leave-out rule in ownerShiftIdForDose — right for
+  // a domiciliary client seen once a day, who needs their tea-time tablets put
+  // out ready. It is wrong for a supported living house, which is staffed
+  // continuously: the dose belongs to the next shift, and nobody should be
+  // leaving medicines out unsupervised in a house with a carer in it.
+  //
+  // If that leaves a dose with no shift to record it, it stands unrecorded on
+  // the MAR where the office can see it — which is the honest answer, and tells
+  // them the evening cover is missing from the rota.
+  const timed = mySlots.filter((sl) => sl.startTime && sl.endTime);
+  const window = timed.length
+    ? {
+        start: timed.reduce((a, b) => (b.startTime! < a ? b.startTime! : a), timed[0].startTime!),
+        end: timed.reduce((a, b) => (b.endTime! > a ? b.endTime! : a), timed[0].endTime!),
+      }
+    : { start: shift.startTime, end: shift.endTime };
+
   const out: DueDose[] = [];
-  for (const slot of shift.residentSlots.filter((sl) => sl.userId === userId)) {
+  for (const slot of mySlots) {
     for (const d of await dueDosesForShift(shiftId, slot.serviceUserId)) {
+      // An as-required medicine has no time and belongs to whoever is on duty:
+      // "Not Required" is still an answer, and every shift owes one.
+      if (d.time && !timeInWindow(d.time, window.start, window.end)) continue;
       out.push({ ...d, who: `${slot.serviceUser.firstName} ${slot.serviceUser.lastName}` });
     }
   }
   return out;
+}
+
+/** Is HH:mm inside start→end, wrapping past midnight for a night shift? */
+function timeInWindow(time: string, start: string, end: string): boolean {
+  const mins = (t: string) => {
+    const [h, m] = t.split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  const t = mins(time), s = mins(start), e = mins(end);
+  return e < s ? t >= s || t <= e : t >= s && t <= e;
 }
 
 /** How an unrecorded dose is named back to the carer. A PRN has no time. */
