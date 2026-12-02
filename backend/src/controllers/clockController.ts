@@ -387,7 +387,14 @@ export async function clockIn(req: AuthRequest, res: Response) {
   if (shiftId) {
     const shift = await prisma.shift.findUnique({ where: { id: shiftId } });
     if (!shift) return res.status(404).json({ error: 'Shift not found' });
-    const now = new Date();
+    // Judge this by WHEN THE CARER DID IT, not when their phone managed to send
+    // it. An offline clock-in replayed the next morning - no signal on the
+    // round, app not reopened until the following shift - was refused here as
+    // "not today" and, being a 4xx, dropped by the outbox as permanently bad
+    // data. The record was already going to be STORED at the captured time
+    // (clientTime, below), so this gate was judging the entry by a different
+    // clock than the one it would have been written with.
+    const now = clientTime(at);
     const isToday =
       shift.date.getFullYear() === now.getFullYear() &&
       shift.date.getMonth() === now.getMonth() &&
