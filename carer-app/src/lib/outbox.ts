@@ -1,4 +1,4 @@
-import { idbAll, idbAdd, idbDelete, idbAvailable } from './idb';
+import { idbAll, idbAdd, idbDelete, idbAvailable, REJECTED } from './idb';
 import api from './axios';
 
 // Offline outbox. When the phone has no signal, a carer's actions are stored on
@@ -31,6 +31,19 @@ export interface OutboxFailure {
   error: string;
 }
 
+// What each kind of entry is, in words a carer and a manager both use. The
+// banner used to say only "1 saved entry couldn't be sent", which told the
+// manager it had gone wrong but not WHAT had gone wrong - so there was nothing
+// to re-enter and no way to tell a lost clock-in from a lost MAR record.
+export const KIND_LABELS: Record<OutboxKind, string> = {
+  'clock.in': 'Clock-in',
+  'clock.out': 'Clock-out',
+  'callLog.create': 'Call log',
+  'supportLog.create': 'Support log entry',
+  'med.record': 'Medication record',
+  'finance.create': 'Money record',
+};
+
 const FAILURES_KEY = 'caremid.outboxFailures';
 
 function newId(): string {
@@ -61,14 +74,33 @@ async function refresh(): Promise<void> {
 export function outboxFailures(): OutboxFailure[] {
   try { return JSON.parse(localStorage.getItem(FAILURES_KEY) || '[]'); } catch { return []; }
 }
+// Dismiss only hides the banner. It does NOT touch the rejected entries
+// themselves - those are care records, and the carer tapping "Dismiss" to clear
+// a red bar off their rota must not be the act that destroys one.
 export function clearOutboxFailures(): void {
   localStorage.removeItem(FAILURES_KEY);
   listeners.forEach((l) => l());
 }
-function recordFailure(item: OutboxItem, error: string): void {
+
+/** Refused entries still held on this phone, content and all. */
+export function rejectedItems(): Promise<(OutboxItem & { error?: string; rejectedAt?: string })[]> {
+  if (!idbAvailable()) return Promise.resolve([]);
+  return idbAll<OutboxItem & { error?: string; rejectedAt?: string }>(REJECTED).catch(() => []);
+}
+
+async function recordFailure(item: OutboxItem, error: string): Promise<void> {
   const list = outboxFailures();
   list.push({ id: item.id, kind: item.kind, capturedAt: item.capturedAt, error });
   try { localStorage.setItem(FAILURES_KEY, JSON.stringify(list.slice(-50))); } catch { /* ignore */ }
+  // Keep the entry itself. The note above is only what the banner needs to say;
+  // this is the carer's actual recording - the log text, the dose, the times -
+  // and until now it was deleted the moment the server refused it, leaving the
+  // office a red bar and nothing to re-enter from.
+  try {
+    const copy: Record<string, unknown> = { ...item, error, rejectedAt: new Date().toISOString() };
+    delete copy.seq; // let the rejected store assign its own key
+    await idbAdd(copy, REJECTED);
+  } catch { /* the note in localStorage still stands */ }
 }
 
 /* ---------------- queueing ---------------- */
@@ -179,7 +211,7 @@ export async function flushOutbox(): Promise<void> {
         const permanent =
           !!status && status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
         if (permanent) {
-          recordFailure(item, err.response?.data?.error || `Rejected (${status})`);
+          await recordFailure(item, err.response?.data?.error || `Rejected (${status})`);
           if (item.seq !== undefined) await idbDelete(item.seq);
           continue;
         }

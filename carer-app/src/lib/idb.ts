@@ -3,7 +3,11 @@
 // the ~5MB string cap would be hit fast.
 const DB_NAME = 'caremid-offline';
 const STORE = 'outbox';
-const VERSION = 1;
+// Where an entry the server REFUSED is kept. It is out of the replay queue (so
+// it can't block the entries behind it) but not thrown away: it is a piece of
+// care recording the carer actually did, and the only copy is on this phone.
+export const REJECTED = 'rejected';
+const VERSION = 2;
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -15,18 +19,25 @@ function open(): Promise<IDBDatabase> {
         // replay in the order the carer did them (clock in before clock out).
         db.createObjectStore(STORE, { keyPath: 'seq', autoIncrement: true });
       }
+      if (!db.objectStoreNames.contains(REJECTED)) {
+        db.createObjectStore(REJECTED, { keyPath: 'seq', autoIncrement: true });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+function tx<T>(
+  store: string,
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
   return open().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
-        const t = db.transaction(STORE, mode);
-        const req = run(t.objectStore(STORE));
+        const t = db.transaction(store, mode);
+        const req = run(t.objectStore(store));
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
         t.oncomplete = () => db.close();
@@ -34,20 +45,20 @@ function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequ
   );
 }
 
-export function idbAll<T>(): Promise<T[]> {
-  return tx<T[]>('readonly', (s) => s.getAll() as IDBRequest<T[]>);
+export function idbAll<T>(store: string = STORE): Promise<T[]> {
+  return tx<T[]>(store, 'readonly', (s) => s.getAll() as IDBRequest<T[]>);
 }
 
-export function idbAdd<T>(value: T): Promise<IDBValidKey> {
-  return tx('readwrite', (s) => s.add(value as unknown as Record<string, unknown>));
+export function idbAdd<T>(value: T, store: string = STORE): Promise<IDBValidKey> {
+  return tx(store, 'readwrite', (s) => s.add(value as unknown as Record<string, unknown>));
 }
 
-export function idbPut<T>(value: T): Promise<IDBValidKey> {
-  return tx('readwrite', (s) => s.put(value as unknown as Record<string, unknown>));
+export function idbPut<T>(value: T, store: string = STORE): Promise<IDBValidKey> {
+  return tx(store, 'readwrite', (s) => s.put(value as unknown as Record<string, unknown>));
 }
 
-export function idbDelete(seq: number): Promise<undefined> {
-  return tx('readwrite', (s) => s.delete(seq) as IDBRequest<undefined>);
+export function idbDelete(seq: number, store: string = STORE): Promise<undefined> {
+  return tx(store, 'readwrite', (s) => s.delete(seq) as IDBRequest<undefined>);
 }
 
 // IndexedDB can be unavailable (private mode, locked-down browser). Callers
