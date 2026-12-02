@@ -16,11 +16,18 @@
  * Which record is deleted, and which is kept:
  *   - A record with no clock-out, alongside a sibling that HAS one, is the
  *     abandoned half of a double clock-in. That is the one to drop.
- *   - Where several are complete, the EARLIEST clock-in is kept: it is when the
- *     carer actually arrived, and the later row is the retry.
- *   - Where that would discard a longer worked period, the group is reported
- *     and left alone, because that is a payroll decision and not mine. Pass
- *     --force to delete anyway, after you have looked at the hours.
+ *   - Otherwise the record kept is the one whose clock-in sits NEAREST the
+ *     visit's scheduled start, with a longer duration breaking a tie.
+ *
+ *     Not the earliest. A first pass kept the earliest and would have thrown
+ *     away the right record on a 14:00 lunch call where one row started 12:12
+ *     and the other 14:12 - the 14:12 one being the visit, and the 12:12 one a
+ *     stray. Nearness to the booked time is what identifies the real record;
+ *     being first only identifies the first.
+ *   - A group is HELD BACK where keeping that record would cut more than 20
+ *     minutes of recorded time against one of the rows being deleted. Then the
+ *     hours differ materially and somebody's pay turns on the answer, which is
+ *     a payroll decision and not a script's. --force proceeds anyway.
  *
  * Nothing is deleted without --apply. Run the dry run first and read it.
  *
@@ -48,6 +55,35 @@ const hhmm = (d: Date) =>
 
 const hours = (a: Date, b: Date | null) =>
   b ? `${Math.round(((b.getTime() - a.getTime()) / 3_600_000) * 100) / 100}h` : 'still open';
+
+const minutesOf = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+};
+
+// Time of day in London. shift.date is a midnight-UTC day stamp and clockIn is a
+// real instant, so comparing them as Dates lands an early-hours visit on the
+// wrong day and gets BST wrong for half the year. Comparing times of day sides
+// steps both.
+const londonMinutes = (d: Date) => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(d);
+  const get = (k: string) => Number(parts.find((p) => p.type === k)?.value ?? 0);
+  return get('hour') * 60 + get('minute');
+};
+
+/** How far a clock-in is from the booked start, in minutes, wrapping midnight. */
+const fromStart = (clockIn: Date, startTime: string) => {
+  const diff = Math.abs(londonMinutes(clockIn) - minutesOf(startTime));
+  return Math.min(diff, 1440 - diff);
+};
+
+const durationMin = (r: { clockIn: Date; clockOut: Date | null }) =>
+  r.clockOut ? (r.clockOut.getTime() - r.clockIn.getTime()) / 60_000 : 0;
+
+/** How much shorter the kept record is than the longest one being dropped. */
+const MATERIAL_MIN = 20;
 
 async function main() {
   if (!process.env.DATABASE_URL) {
@@ -112,28 +148,28 @@ async function main() {
       continue;
     }
 
-    // All of them still open: keep the first arrival, drop the retries.
-    if (complete.length === 0) {
-      toDelete.push(...records.slice(1).map((r) => r.id));
-      console.log(`    -> keep the earliest (${records[0].id}), delete ${records.length - 1} retry/retries\n`);
-      continue;
-    }
+    // Otherwise pick the record that best matches the booked visit: nearest the
+    // scheduled start, longer duration breaking a tie. Without a scheduled time
+    // there is nothing to measure against, so fall back to the earliest.
+    const pool = complete.length > 0 ? complete : records;
+    const start = s?.startTime;
+    const keep = start
+      ? pool.slice().sort((a, b) => {
+          const d = fromStart(a.clockIn, start) - fromStart(b.clockIn, start);
+          return d !== 0 ? d : durationMin(b) - durationMin(a);
+        })[0]
+      : pool[0];
 
-    // Several complete records. Keeping the earliest is right when they are the
-    // same shift recorded twice, but if a later one covers MORE time then the
-    // hours differ and somebody's pay turns on which survives.
-    const keep = complete[0];
-    const longest = complete.reduce((a, b) =>
-      (b.clockOut!.getTime() - b.clockIn.getTime()) > (a.clockOut!.getTime() - a.clockIn.getTime()) ? b : a,
-    );
-    if (longest.id !== keep.id && !FORCE) {
+    const dropping = records.filter((r) => r.id !== keep.id);
+    const lost = Math.max(0, ...dropping.map((r) => durationMin(r) - durationMin(keep)));
+    if (lost > MATERIAL_MIN && !FORCE) {
       heldBack += 1;
-      console.log(`    -> HELD BACK: the earliest record is not the longest, so the hours differ.`);
-      console.log(`       Check the pay for this visit, then re-run with --force.\n`);
+      console.log(`    -> HELD BACK: keeping ${keep.id} drops ${Math.round(lost)} more recorded minutes`);
+      console.log(`       than one of the others. Check the pay for this visit, then --force.\n`);
       continue;
     }
-    toDelete.push(...records.filter((r) => r.id !== keep.id).map((r) => r.id));
-    console.log(`    -> keep ${keep.id}, delete ${records.length - 1} other(s)\n`);
+    toDelete.push(...dropping.map((r) => r.id));
+    console.log(`    -> keep ${keep.id} (nearest ${start ?? 'n/a'}), delete ${dropping.length} other(s)\n`);
   }
 
   console.log(`${toDelete.length} record(s) to delete${heldBack ? `, ${heldBack} group(s) held back for review` : ''}.`);

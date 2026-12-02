@@ -15,6 +15,7 @@
     "prisma:seed": "ts-node --transpile-only prisma/seed.ts",
     "prisma:studio": "prisma studio",
     "dedupe": "ts-node --transpile-only scripts/clearDuplicateClockRecords.ts",
+    "dedupe:apply": "ts-node --transpile-only scripts/clearDuplicateClockRecords.ts --apply",
     "lint": "eslint .",
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\""
