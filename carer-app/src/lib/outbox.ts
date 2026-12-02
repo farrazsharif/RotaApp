@@ -156,7 +156,11 @@ async function send(item: OutboxItem): Promise<void> {
   const p = item.payload;
   switch (item.kind) {
     case 'clock.in':
-      await api.post('/clock/in', { ...p, at });
+      // `replay` marks this as a SECOND attempt at something that may already
+      // have landed - the server answers an already-recorded clock-in with the
+      // existing record instead of refusing it. A live clock-in never carries
+      // this, so a carer double-tapping is still told what happened.
+      await api.post('/clock/in', { ...p, at, replay: true });
       return;
     case 'clock.out':
       await api.post('/clock/out', { ...p, at });

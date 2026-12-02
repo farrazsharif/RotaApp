@@ -384,6 +384,26 @@ export async function clockIn(req: AuthRequest, res: Response) {
   });
   if (existing) {
     if (shiftId && existing.shiftId === shiftId) {
+      // A REPLAYED clock-in whose original already landed. This happens when the
+      // response was lost rather than the request: the phone sent it, the server
+      // recorded it, the reply never arrived, and the app - unable to tell "never
+      // got there" from "got there, reply lost" - queued it to try again.
+      //
+      // The action already succeeded, so saying no to it is wrong. Refusing it
+      // sent carers a red "couldn't be sent - tell your manager" over a clock-in
+      // that was sitting correctly in the system, which costs a manager's time
+      // and teaches carers the warning means nothing. Same idempotent answer as
+      // the P2002 race below: hand back the record that already exists.
+      if (req.body?.replay) {
+        const already = await prisma.clockRecord.findFirst({
+          where: { userId, shiftId },
+          orderBy: { clockIn: 'desc' },
+          include: CLOCK_IN_INCLUDE,
+        });
+        if (already) return res.status(200).json({ ...already, autoClosed: null });
+      }
+      // A live double-tap still gets told, because the carer is standing there
+      // waiting to find out what happened.
       return res.status(400).json({ error: 'Already clocked in' });
     }
     const nowD = new Date();
