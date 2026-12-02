@@ -394,7 +394,12 @@ export async function clockIn(req: AuthRequest, res: Response) {
       // that was sitting correctly in the system, which costs a manager's time
       // and teaches carers the warning means nothing. Same idempotent answer as
       // the P2002 race below: hand back the record that already exists.
-      if (req.body?.replay) {
+      // A live clock-in posts only { shiftId } - it has no captured time to
+      // send, because it is happening now. So `at` on this endpoint means the
+      // outbox is replaying, which makes this work on the app build carers
+      // already have rather than waiting for the next release. `replay` is the
+      // explicit signal from 1.0.6 on.
+      if (req.body?.replay === true || typeof at === 'string') {
         const already = await prisma.clockRecord.findFirst({
           where: { userId, shiftId },
           orderBy: { clockIn: 'desc' },
