@@ -2,18 +2,12 @@ import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { logAudit } from '../lib/audit';
+import {
+  clientWhere, clientsOnShift, clientHoursDecimal, carersForResident, shiftCarerInclude,
+} from '../lib/shiftCarers';
 
 const VAT_RATE = 0.20;
 const money = (n: number) => Math.round(n * 100) / 100;
-
-// Visit length in hours from "HH:MM" start/end (adds a day if it crosses midnight).
-function durationHours(start: string, end: string): number {
-  const [sh, sm] = start.split(':').map(Number);
-  const [eh, em] = end.split(':').map(Number);
-  let mins = (eh * 60 + em) - (sh * 60 + sm);
-  if (mins <= 0) mins += 24 * 60;
-  return mins / 60;
-}
 
 const lineInclude = {
   serviceUser: { select: { id: true, firstName: true, lastName: true } },
@@ -82,78 +76,116 @@ export async function generateInvoice(req: AuthRequest, res: Response) {
 
   const shifts = await prisma.shift.findMany({
     where: {
-      serviceUserId: { in: suIds },
       date: { gte: start, lte: end },
-      // Bill delivered/scheduled visits, plus cancellations flagged chargeable.
-      OR: [
-        { status: { in: ['SCHEDULED', 'COMPLETED'] } },
-        { status: 'CANCELLED', cancelBillable: true },
+      // Both conditions are ORs, so they have to be AND-ed explicitly rather
+      // than sharing one `OR` key, where the second would overwrite the first.
+      AND: [
+        // Matches a 1:1 visit by its client AND a house visit by its residents.
+        // A plain serviceUserId test misses every house visit, which is why a
+        // resident supported entirely through them produced "no unbilled
+        // visits" and was never invoiced at all.
+        clientWhere(suIds),
+        // Bill delivered/scheduled visits, plus cancellations flagged chargeable.
+        {
+          OR: [
+            { status: { in: ['SCHEDULED', 'COMPLETED'] } },
+            { status: 'CANCELLED', cancelBillable: true },
+          ],
+        },
       ],
       // Unbilled *for this funder*: a visit may already be billed to a
       // different funder under split funding, but never twice to the same one.
       invoiceLines: { none: { funderId } },
     },
-    include: { serviceUser: { select: { firstName: true, lastName: true } } },
+    include: {
+      serviceUser: { select: { firstName: true, lastName: true } },
+      site: { select: { name: true } },
+      ...shiftCarerInclude,
+    },
     orderBy: [{ serviceUserId: 'asc' }, { date: 'asc' }],
   });
   if (shifts.length === 0) {
     return res.status(400).json({ error: 'No unbilled scheduled visits in that period for this funder.' });
   }
 
-  const lines = shifts.map((s) => {
+  // One line per PERSON on the visit, not per visit.
+  //
+  // A 1:1 call has one client and so one line, exactly as before. A house visit
+  // supports several residents at once, each commissioned separately and often
+  // by different councils, so it becomes one line per resident this funder pays
+  // for — billed on that resident's own funded hours, never on the house's.
+  // Billing "the house" would charge resident A for the carer sitting with B.
+  const lines = shifts.flatMap((s) => {
     const dateStr = s.date.toISOString().slice(0, 10);
-    const arr = arrBySu.get(s.serviceUserId!);
-    const share = arr?.sharePercent ?? 100;
-
-    // Only this funder's share of the visit's carer-hours.
-    const fullHours = durationHours(s.startTime, s.endTime) * (s.cover || 1);
-    let quantity = money(fullHours * (share / 100));
-
-    // Pick the rate for this visit's day type, falling back to the base rate.
     const day = s.date.getUTCDay(); // 0 = Sun … 6 = Sat
-    let unitRate = arr?.rate ?? 0;
-    let dayType = '';
-    if (holidays.has(dateStr)) {
-      unitRate = arr?.bankHolidayRate ?? arr?.rate ?? 0;
-      dayType = ' · Bank holiday';
-    } else if (day === 0 || day === 6) {
-      unitRate = arr?.weekendRate ?? arr?.rate ?? 0;
-      dayType = ' · Weekend';
-    }
+    const billable = clientsOnShift(s).filter((c) => arrBySu.has(c.id));
 
-    // Chargeable cancellation: adjust what's billed by the chosen charge type.
-    let cancelNote = '';
-    if (s.status === 'CANCELLED') {
-      const type = s.cancelChargeType || 'FULL';
-      if (type === 'CUSTOM') {
-        quantity = 1;
-        unitRate = money(s.cancelChargeAmount ?? 0);
-        dayType = '';
-        cancelNote = ' · Cancelled (charge)';
-      } else if (type === 'PERCENT') {
-        const pct = s.cancelChargePercent ?? 0;
-        quantity = money(quantity * (pct / 100));
-        cancelNote = ` · Cancelled (${pct}%)`;
-      } else {
-        cancelNote = ' · Cancelled (full charge)';
+    return billable.map((client) => {
+      const arr = arrBySu.get(client.id)!;
+      const share = arr.sharePercent ?? 100;
+
+      // Only this funder's share of the care hours delivered to THIS person.
+      let quantity = money(clientHoursDecimal(s, client.id) * (share / 100));
+
+      // Pick the rate for this visit's day type, falling back to the base rate.
+      let unitRate = arr.rate ?? 0;
+      let dayType = '';
+      if (holidays.has(dateStr)) {
+        unitRate = arr.bankHolidayRate ?? arr.rate ?? 0;
+        dayType = ' · Bank holiday';
+      } else if (day === 0 || day === 6) {
+        unitRate = arr.weekendRate ?? arr.rate ?? 0;
+        dayType = ' · Weekend';
       }
-    }
 
-    const amount = money(quantity * unitRate);
-    const name = s.serviceUser ? `${s.serviceUser.firstName} ${s.serviceUser.lastName}` : 'Service user';
-    const cov = (s.cover || 1) > 1 ? ` (×${s.cover} carers)` : '';
-    const shareNote = share < 100 ? ` · ${share}% share` : '';
-    return {
-      funderId,
-      serviceUserId: s.serviceUserId,
-      sourceShiftId: s.id,
-      date: s.date,
-      description: `${dateStr} · ${s.visitName || 'Visit'} · ${name}${cov}${dayType}${shareNote}${cancelNote}`,
-      quantity,
-      unitRate,
-      amount,
-    };
+      // Chargeable cancellation: adjust what's billed by the chosen charge type.
+      let cancelNote = '';
+      if (s.status === 'CANCELLED') {
+        const type = s.cancelChargeType || 'FULL';
+        if (type === 'CUSTOM') {
+          // The office entered ONE amount for the visit, so on a house it is
+          // split across the residents being billed rather than charged in
+          // full to each — otherwise a three-resident house bills it treble.
+          quantity = 1;
+          unitRate = money((s.cancelChargeAmount ?? 0) / Math.max(1, billable.length));
+          dayType = '';
+          cancelNote = billable.length > 1 ? ' · Cancelled (charge, split)' : ' · Cancelled (charge)';
+        } else if (type === 'PERCENT') {
+          const pct = s.cancelChargePercent ?? 0;
+          quantity = money(quantity * (pct / 100));
+          cancelNote = ` · Cancelled (${pct}%)`;
+        } else {
+          cancelNote = ' · Cancelled (full charge)';
+        }
+      }
+
+      const amount = money(quantity * unitRate);
+      const name = `${client.firstName} ${client.lastName}`.trim() || 'Service user';
+      // How many funded places this person had on the visit: the cover figure
+      // on a 1:1, the count of their own slots on a house.
+      const places = s.siteId ? carersForResident(s, client.id).length : (s.cover || 1);
+      const cov = places > 1 ? ` (×${places} carers)` : '';
+      const where = s.site?.name ? ` · ${s.site.name}` : '';
+      const shareNote = share < 100 ? ` · ${share}% share` : '';
+      return {
+        funderId,
+        serviceUserId: client.id,
+        sourceShiftId: s.id,
+        date: s.date,
+        description: `${dateStr} · ${s.visitName || 'Visit'}${where} · ${name}${cov}${dayType}${shareNote}${cancelNote}`,
+        quantity,
+        unitRate,
+        amount,
+      };
+    });
   });
+
+  // Visits matched but nobody on them is funded by this funder. Shouldn't be
+  // reachable, but an empty invoice going out to a council is a bad enough
+  // failure to be worth refusing explicitly rather than trusting it can't.
+  if (lines.length === 0) {
+    return res.status(400).json({ error: 'No unbilled scheduled visits in that period for this funder.' });
+  }
 
   const subtotal = money(lines.reduce((sum, l) => sum + l.amount, 0));
   const vat = funder.vatExempt ? 0 : money(subtotal * VAT_RATE);
