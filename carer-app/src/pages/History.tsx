@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { shiftTitle } from '../lib/shiftStatus';
+import { shiftTitle, myTimes } from '../lib/shiftStatus';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, startOfWeek, addDays, addWeeks, isSameDay } from 'date-fns';
@@ -11,9 +11,22 @@ import { unrecordedVisits, needsRecording, recordState } from '../lib/visitRecor
 import type { Shift } from '../types';
 
 const toMin = (t: string) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+// How long THIS carer works a visit.
+//
 // Overnight visits (e.g. 19:00–07:00) end "before" they start on the clock, so
 // add a day's worth of minutes when the end wraps past midnight.
-const durMin = (s: Shift) => { let d = toMin(s.endTime) - toMin(s.startTime); if (d < 0) d += 24 * 60; return d; };
+//
+// On a Supported Living house the visit's span is the HOUSE's - carers work it
+// in staggered shifts - so totalling shift.startTime to shift.endTime credited
+// a carer on 06:00-14:00 with the whole sixteen-hour day. The rota rows right
+// beside this total already show their own times via myTimes(); this makes the
+// week's figure agree with them.
+const durMin = (s: Shift, userId?: string) => {
+  const mine = myTimes(s, userId);
+  let d = toMin(mine.endTime) - toMin(mine.startTime);
+  if (d < 0) d += 24 * 60;
+  return d;
+};
 const fmtHours = (mins: number) => (mins / 60).toFixed(mins % 60 === 0 ? 0 : 1);
 const weekKey = (d: Date) => format(d, 'yyyy-MM-dd');
 
@@ -65,7 +78,7 @@ export default function History() {
         const ka = dayNum(new Date(a.date)); const kb = dayNum(new Date(b.date));
         return ka !== kb ? ka - kb : toMin(a.startTime) - toMin(b.startTime);
       });
-    const mins = list.reduce((sum, s) => sum + durMin(s), 0);
+    const mins = list.reduce((sum, s) => sum + durMin(s, user?.id), 0);
     return { key: weekKey(ws), ws, we, mins, list, isCurrent: isSameDay(ws, thisWeekStart), isFuture: ws > thisWeekStart };
   }).reverse(); // newest (upcoming) first, oldest last
 

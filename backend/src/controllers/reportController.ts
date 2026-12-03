@@ -2,7 +2,12 @@ import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { loadOrgSettings } from './settingsController';
-import { isScoped, relatedServiceUserScopeWhere, relatedStaffScopeWhere, staffScopeOr } from '../lib/scope';
+import { isScoped, relatedServiceUserScopeWhere, relatedStaffScopeWhere, staffScopeOr, shiftScopeWhere } from '../lib/scope';
+import {
+  carersOnShift, carerHours, carerHoursDecimal, clientsOnShift, clientHoursDecimal,
+  carersForResident, siteWhere, clientWhere, carerWhere, shiftCarerInclude,
+  shiftCarerIncludeWithRates,
+} from '../lib/shiftCarers';
 import { londonDayStart, londonDayEnd } from '../lib/londonTime';
 import { dropAwayDoses } from '../lib/awayDoses';
 
@@ -39,6 +44,14 @@ function siteIdFilter(raw: unknown): string | { in: string[] } | undefined {
   const ids = String(raw).split(',').map((x) => x.trim()).filter(Boolean);
   if (ids.length === 0) return undefined;
   return ids.length === 1 ? ids[0] : { in: ids };
+}
+
+// shiftScopeWhere hands its fragment back under AND so it can be merged into a
+// where that already uses OR. Pull those clauses out so more can be added
+// alongside them without one assignment clobbering the other.
+function andClauses(fragment: Record<string, unknown>): Record<string, unknown>[] {
+  const a = fragment.AND;
+  return Array.isArray(a) ? [...(a as Record<string, unknown>[])] : [];
 }
 
 // One or many ids from a single/comma-separated query param (e.g. filter a
@@ -183,20 +196,23 @@ export async function scheduledHoursReport(req: AuthRequest, res: Response) {
   const userIds = idList(userId);
   const suIds = idList(serviceUserId);
   const where: Record<string, unknown> = { date: { gte: start, lte: end }, status: { not: 'CANCELLED' } };
-  if (siteFilter) where.serviceUser = { siteId: siteFilter };
-  if (suIds) where.serviceUserId = { in: suIds };
   if (role) where.role = role as string;
-  if (userIds) where.OR = [{ userId: { in: userIds } }, { coverCarers: { some: { id: { in: userIds } } } }];
-  // Scoped users are confined to their sites (overrides any siteId query).
-  const suScope = relatedServiceUserScopeWhere(req.user);
-  if (suScope.serviceUser) where.serviceUser = suScope.serviceUser;
+  // Each of these can match through the client OR the house, so they go in as
+  // separate AND clauses — assigned to bare keys they overwrite one another.
+  // Scoped users are confined to their sites (overrides any siteId query), via
+  // shiftScopeWhere so that house visits at their own sites stay visible.
+  const and = andClauses(shiftScopeWhere(req.user));
+  if (siteFilter) and.push(siteWhere(siteFilter)!);
+  if (suIds) and.push(clientWhere(suIds));
+  if (userIds) and.push(carerWhere(userIds));
+  if (and.length) where.AND = and;
 
   const shifts = await prisma.shift.findMany({
     where,
     include: {
-      user: { select: { id: true, firstName: true, lastName: true, hourlyRate: true } },
-      coverCarers: { select: { id: true, firstName: true, lastName: true, hourlyRate: true } },
       serviceUser: { select: { id: true, firstName: true, lastName: true } },
+      site: { select: { name: true } },
+      ...shiftCarerIncludeWithRates,
     },
     orderBy: { date: 'asc' },
   });
@@ -213,6 +229,9 @@ export async function scheduledHoursReport(req: AuthRequest, res: Response) {
   // hours, so under-provision — a package with hours but nothing on the rota —
   // is visible rather than silently absent.
   if (byClient) {
+    // This one queries ServiceUser directly rather than through a shift, so it
+    // keeps the service-user scope — shiftScopeWhere above is for the visits.
+    const suScope = relatedServiceUserScopeWhere(req.user);
     const suWhere: Record<string, unknown> = { active: true };
     if (siteFilter) suWhere.siteId = siteFilter;
     if (suIds) suWhere.id = { in: suIds };
@@ -237,21 +256,36 @@ export async function scheduledHoursReport(req: AuthRequest, res: Response) {
       // on the call (two carers on a 1h visit = 2 contact hours). An unassigned
       // visit still counts once so it isn't invisible. This matches how the
       // By-carer view and councils both count double-ups.
-      const id = s.serviceUserId ?? 'no-client';
-      const name = s.serviceUser ? `${s.serviceUser.firstName} ${s.serviceUser.lastName}` : 'No client';
-      const carerCount = (s.user ? 1 : 0) + s.coverCarers.length;
-      const contactHours = hours * Math.max(1, carerCount);
-      const row = ensure(id, name, 0);
-      row.days[dow] += contactHours;
-      row.total += contactHours;
-      row.visits += 1;
+      //
+      // A house visit is several patients at once, so it contributes to each of
+      // their rows on that resident's OWN funded hours. Keyed off serviceUserId
+      // alone it collapsed into a single "No client" row, which made
+      // under-provision unmeasurable for every supported living resident — the
+      // one thing this view exists to show.
+      const people = clientsOnShift(s);
+      if (people.length === 0) {
+        const row = ensure('no-client', 'No client', 0);
+        row.days[dow] += hours;
+        row.total += hours;
+        row.visits += 1;
+        continue;
+      }
+      for (const p of people) {
+        const row = ensure(p.id, `${p.firstName} ${p.lastName}`.trim(), 0);
+        const contactHours = clientHoursDecimal(s, p.id);
+        row.days[dow] += contactHours;
+        row.total += contactHours;
+        row.visits += 1;
+      }
       continue;
     }
 
-    let carers = [
-      ...(s.user ? [{ id: s.user.id, name: `${s.user.firstName} ${s.user.lastName}`, rate: s.user.hourlyRate }] : []),
-      ...s.coverCarers.map((c) => ({ id: c.id, name: `${c.firstName} ${c.lastName}`, rate: c.hourlyRate })),
-    ];
+    // carersOnShift finds the carers in the resident slots on a house visit,
+    // where userId and coverCarers are both empty — without it a house visit's
+    // hours all landed on "Unassigned" and its carers were paid for none of it.
+    let carers = carersOnShift(s).map((c) => ({
+      id: c.id, name: `${c.firstName} ${c.lastName}`.trim(), rate: c.hourlyRate ?? 0,
+    }));
     // The shift may have matched because *some* carer on it is the filtered
     // employee, but it can also have other carers — only attribute hours to
     // the one actually being filtered for.
@@ -259,8 +293,10 @@ export async function scheduledHoursReport(req: AuthRequest, res: Response) {
     const targets = carers.length > 0 ? carers : [{ id: 'unassigned', name: 'Unassigned', rate: 0 }];
     for (const t of targets) {
       const row = ensure(t.id, t.name, t.rate);
-      row.days[dow] += hours;
-      row.total += hours;
+      // Their own hours, which on a staggered house are not the visit's.
+      const own = t.id === 'unassigned' ? hours : carerHoursDecimal(s, t.id);
+      row.days[dow] += own;
+      row.total += own;
       row.visits += 1;
     }
   }
@@ -293,23 +329,30 @@ export async function cribSheetReport(req: AuthRequest, res: Response) {
   const userIds = idList(userId);
   const suIds = idList(serviceUserId);
 
+  // Every filter here can match a visit through its client OR through its house,
+  // so each is its own AND clause rather than a bare key — several of them are
+  // OR-shaped internally and would otherwise overwrite one another.
   const where: Record<string, unknown> = {
     date: { gte: start, lte: end },
     status: { not: 'CANCELLED' },
-    ...relatedServiceUserScopeWhere(req.user),
   };
-  if (siteFilter) where.serviceUser = { siteId: siteFilter };
-  if (suIds) where.serviceUserId = { in: suIds };
   if (role) where.role = String(role);
-  if (userIds) where.OR = [{ userId: { in: userIds } }, { coverCarers: { some: { id: { in: userIds } } } }];
+  // shiftScopeWhere, not relatedServiceUserScopeWhere: the latter filters
+  // through the serviceUser relation, which is null on a house visit, so it hid
+  // every house visit from a scoped manager — including houses that are theirs.
+  const and = andClauses(shiftScopeWhere(req.user));
+  if (siteFilter) and.push(siteWhere(siteFilter)!);
+  if (suIds) and.push(clientWhere(suIds));
+  if (userIds) and.push(carerWhere(userIds));
+  if (and.length) where.AND = and;
 
   const shifts = await prisma.shift.findMany({
     where,
     include: {
-      user: { select: { id: true, firstName: true, lastName: true } },
-      coverCarers: { select: { id: true, firstName: true, lastName: true } },
       serviceUser: { select: { id: true, firstName: true, lastName: true, site: { select: { name: true } } } },
+      site: { select: { name: true } },
       clockRecords: { select: { userId: true, clockIn: true, clockOut: true } },
+      ...shiftCarerInclude,
     },
     orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
   });
@@ -329,15 +372,17 @@ export async function cribSheetReport(req: AuthRequest, res: Response) {
   const rows: Row[] = [];
 
   for (const s of shifts) {
-    const hours = shiftHours(s.startTime, s.endTime);
     const dateStr = new Date(s.date).toISOString().split('T')[0];
-    const suName = s.serviceUser ? `${s.serviceUser.firstName} ${s.serviceUser.lastName}` : '—';
-    const position = s.serviceUser?.site?.name ?? '—';
+    // A house visit has no client of its own — it covers several — so it is
+    // named after the house, the way the carer app names it.
+    const suName = s.site?.name
+      ?? (s.serviceUser ? `${s.serviceUser.firstName} ${s.serviceUser.lastName}` : '—');
+    const position = s.site?.name ?? s.serviceUser?.site?.name ?? '—';
 
-    let carers = [
-      ...(s.user ? [s.user] : []),
-      ...s.coverCarers,
-    ];
+    // carersOnShift reads the resident slots on a house visit, where userId and
+    // coverCarers are both empty. Reading only those two put every house
+    // visit's hours under "Unassigned" and gave the carers who worked it none.
+    let carers = carersOnShift(s);
     // When filtering by carer, only show that carer's row(s) on a double-up.
     if (userIds) carers = carers.filter((c) => userIds.includes(c.id));
     if (userIds && carers.length === 0) continue;
@@ -346,16 +391,21 @@ export async function cribSheetReport(req: AuthRequest, res: Response) {
 
     for (const c of targets) {
       const clock = s.clockRecords.find((cr) => cr.userId === c.id);
+      // Their OWN hours. On a house staffed in staggered shifts the visit's
+      // span belongs to the house, not to anybody on it.
+      const mine = c.id === 'unassigned'
+        ? { startTime: s.startTime, endTime: s.endTime }
+        : carerHours(s, c.id);
       rows.push({
         employee: c.id === 'unassigned' ? 'Unassigned' : `${c.firstName} ${c.lastName}`.trim(),
         position,
         serviceUser: suName,
         date: dateStr,
-        startTime: s.startTime,
-        endTime: s.endTime,
+        startTime: mine.startTime,
+        endTime: mine.endTime,
         clockIn: clock?.clockIn ? new Date(clock.clockIn).toISOString() : null,
         clockOut: clock?.clockOut ? new Date(clock.clockOut).toISOString() : null,
-        totalHours: Math.round(hours * 100) / 100,
+        totalHours: Math.round(shiftHours(mine.startTime, mine.endTime) * 100) / 100,
       });
     }
   }
@@ -401,38 +451,76 @@ export async function ecmReport(req: AuthRequest, res: Response) {
     // ECM only covers committed calls: published and assigned to a carer. This
     // also keeps it fast by excluding the (often thousands of) unassigned drafts.
     published: true,
-    ...relatedServiceUserScopeWhere(req.user),
   };
   const ecmSiteFilter = siteIdFilter(siteId);
   const ecmUserIds = idList(userId);
   const ecmSuIds = idList(serviceUserId);
-  if (ecmSiteFilter) where.serviceUser = { siteId: ecmSiteFilter };
-  if (ecmSuIds) where.serviceUserId = { in: ecmSuIds };
-  where.OR = ecmUserIds
-    ? [{ userId: { in: ecmUserIds } }, { coverCarers: { some: { id: { in: ecmUserIds } } } }]
-    : [{ userId: { not: null } }, { coverCarers: { some: {} } }];
+  const ecmAnd = andClauses(shiftScopeWhere(req.user));
+  if (ecmSiteFilter) ecmAnd.push(siteWhere(ecmSiteFilter)!);
+  if (ecmSuIds) ecmAnd.push(clientWhere(ecmSuIds));
+  // "Assigned to a carer" has to count a house visit's resident slots too. A
+  // house visit has no userId and no coverCarers, so it matched NEITHER branch
+  // and was dropped from the report altogether — meaning the evidence of
+  // delivered care submitted to the council showed nothing at all for a
+  // supported living house, however much care was given there.
+  ecmAnd.push(
+    ecmUserIds
+      ? carerWhere(ecmUserIds)
+      : {
+          OR: [
+            { userId: { not: null } },
+            { coverCarers: { some: {} } },
+            { residentSlots: { some: { userId: { not: null } } } },
+          ],
+        },
+  );
+  where.AND = ecmAnd;
 
   const shifts = await prisma.shift.findMany({
     where,
     include: {
-      user: { select: { id: true, firstName: true, lastName: true } },
-      coverCarers: { select: { id: true, firstName: true, lastName: true } },
       serviceUser: { select: { firstName: true, lastName: true, site: { select: { name: true } } } },
+      site: { select: { name: true } },
       clockRecords: { select: { userId: true, clockIn: true, clockOut: true } },
+      ...shiftCarerInclude,
     },
     orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
   });
 
+  const UNASSIGNED = { id: 'unassigned', firstName: 'Unassigned', lastName: '' };
   const rows = [];
   for (const s of shifts) {
-    const scheduledMins = minsBetween(s.startTime, s.endTime);
-    const suName = s.serviceUser ? `${s.serviceUser.firstName} ${s.serviceUser.lastName}` : '—';
-    const siteName = s.serviceUser?.site?.name ?? '—';
-    const carers = [...(s.user ? [s.user] : []), ...s.coverCarers];
-    const targets = carers.length > 0 ? carers : [{ id: 'unassigned', firstName: 'Unassigned', lastName: '' }];
+    const siteName = s.site?.name ?? s.serviceUser?.site?.name ?? '—';
+    let carers = carersOnShift(s);
+    if (ecmUserIds) carers = carers.filter((c) => ecmUserIds.includes(c.id));
 
-    for (const c of targets) {
-      if (ecmUserIds && !ecmUserIds.includes(c.id)) continue;
+    // A council's record is per PERSON: which carer attended which service
+    // user, and for how long. A 1:1 visit has one client and so one row per
+    // carer. A house visit supports several at once, so it becomes one row per
+    // resident per carer placed with them — otherwise three residents' care
+    // would be evidenced as a single unattributed line, or as nothing at all.
+    const pairs: Array<{ clientName: string; carer: { id: string; firstName: string; lastName: string } }> = [];
+    if (s.siteId) {
+      for (const p of clientsOnShift(s)) {
+        const theirs = carers.filter((c) => carersForResident(s, p.id).includes(c.id));
+        const name = `${p.firstName} ${p.lastName}`.trim();
+        if (theirs.length > 0) for (const c of theirs) pairs.push({ clientName: name, carer: c });
+        else if (!ecmUserIds) pairs.push({ clientName: name, carer: UNASSIGNED });
+      }
+    } else {
+      const name = s.serviceUser ? `${s.serviceUser.firstName} ${s.serviceUser.lastName}` : '—';
+      const targets = carers.length > 0 ? carers : (ecmUserIds ? [] : [UNASSIGNED]);
+      for (const c of targets) pairs.push({ clientName: name, carer: c });
+    }
+
+    for (const { clientName, carer: c } of pairs) {
+      // The hours THIS carer was booked for, which on a staggered house is not
+      // the house's own span — comparing a clock-in against the house's hours
+      // would report every carer on it as wildly short or long.
+      const booked = c.id === 'unassigned'
+        ? { startTime: s.startTime, endTime: s.endTime }
+        : carerHours(s, c.id);
+      const scheduledMins = minsBetween(booked.startTime, booked.endTime);
       const clock = s.clockRecords.find((cr) => cr.userId === c.id);
       const clockIn = clock?.clockIn ? new Date(clock.clockIn) : null;
       const clockOut = clock?.clockOut ? new Date(clock.clockOut) : null;
@@ -443,12 +531,12 @@ export async function ecmReport(req: AuthRequest, res: Response) {
       rows.push({
         shiftId: s.id,
         date: new Date(s.date).toISOString().slice(0, 10),
-        serviceUser: suName,
+        serviceUser: clientName,
         site: siteName,
         carer: c.id === 'unassigned' ? 'Unassigned' : `${c.firstName} ${c.lastName}`.trim(),
         visitName: s.visitName,
-        scheduledStart: s.startTime,
-        scheduledEnd: s.endTime,
+        scheduledStart: booked.startTime,
+        scheduledEnd: booked.endTime,
         scheduledMins,
         clockIn: clockIn ? clockIn.toISOString() : null,
         clockOut: clockOut ? clockOut.toISOString() : null,
