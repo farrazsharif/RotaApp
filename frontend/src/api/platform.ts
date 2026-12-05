@@ -4,6 +4,8 @@ export interface PlatformCompany {
   id: string;
   name: string;
   slug: string;
+  /** Six-digit code this company's carers type into the app on first launch. */
+  orgCode: string | null;
   subscriptionStatus: 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'CANCELED' | 'INCOMPLETE';
   active: boolean;
   plan: 'FLAT' | 'PER_SEAT';

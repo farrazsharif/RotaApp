@@ -92,6 +92,7 @@ export default function Platform() {
           <thead>
             <tr className="text-left text-gray-500 border-b border-gray-100">
               <th className="px-4 py-3 font-medium">Company</th>
+              <th className="px-4 py-3 font-medium">App code</th>
               <th className="px-4 py-3 font-medium">Contact</th>
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium">Trial / renews</th>
@@ -104,10 +105,10 @@ export default function Platform() {
           </thead>
           <tbody>
             {isLoading && (
-              <tr><td colSpan={9} className="px-4 py-8 text-center text-gray-400">Loading…</td></tr>
+              <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-400">Loading…</td></tr>
             )}
             {data?.companies.length === 0 && !isLoading && (
-              <tr><td colSpan={9} className="px-4 py-8 text-center text-gray-400">No companies match.</td></tr>
+              <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-400">No companies match.</td></tr>
             )}
             {data?.companies.map((c) => {
               const dl = c.subscriptionStatus === 'TRIALING' ? daysLeft(c.trialEndsAt) : null;
@@ -117,6 +118,14 @@ export default function Platform() {
                   <td className="px-4 py-3">
                     <div className="font-medium text-gray-900">{c.name}</div>
                     <div className="text-xs text-gray-400">{c.slug}</div>
+                  </td>
+                  {/* What this company's carers type into the app on first
+                      launch. Monospaced and spaced out because it gets read
+                      aloud down a phone as often as it gets copied. */}
+                  <td className="px-4 py-3">
+                    {c.orgCode
+                      ? <span className="font-mono tracking-widest text-gray-900">{c.orgCode}</span>
+                      : <span className="text-xs text-gray-400">—</span>}
                   </td>
                   <td className="px-4 py-3">
                     {c.owner ? (
