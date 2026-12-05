@@ -1155,6 +1155,16 @@ export default function CallDetail() {
             </p>
           )}
           {su?.phone && <p className="text-sm text-gray-500">📞 {su.phone}</p>}
+          {/* The code to get in, on the screen the carer is already looking at
+              while stood at the door. It lives on the client record too, but
+              that is a tap away and this is needed before the visit can start
+              at all - and a carer hunting for it in the cold is a carer
+              arriving late to somebody waiting. */}
+          {su?.keySafe && (
+            <p className="text-sm text-gray-700 mt-1">
+              🔑 Key safe <span className="font-semibold tracking-wide">{su.keySafe}</span>
+            </p>
+          )}
           {su && (
             <div className="mt-3 -mb-0.5 flex gap-1.5 overflow-x-auto pb-0.5">
               {CLIENT_TABS.map((t) => (

@@ -20,6 +20,10 @@ export interface ServiceUserBrief {
   site?: { id: string; name: string; color: string } | null;
   handlesMoney?: boolean;
   careTasks?: string | null; // JSON array of { name, description?, visit? }
+  // How to get in. Carried on the visit itself, not just the client record: a
+  // carer at the door is looking at CallDetail, and hunting for the code
+  // elsewhere is a carer arriving late to somebody waiting.
+  keySafe?: string | null;
   // Which daily charts this person is on, and the targets that make the
   // running totals mean something to the carer standing there.
   careCharts?: string | null; // JSON array of chart kinds
