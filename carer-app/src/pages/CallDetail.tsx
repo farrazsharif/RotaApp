@@ -877,6 +877,19 @@ export default function CallDetail() {
   });
 
   // Co-carer signs the shared log the first carer wrote (no retyping).
+  // Attended but not delivered. Recorded against the visit at the door, which
+  // is where the carer knows it — a locked door reported from the office an
+  // hour later has already been logged as a missed call.
+  const frustratedMut = useMutation({
+    mutationFn: () => clockApi.reportFrustrated(id!, frustratedReason.trim()),
+    onSuccess: () => {
+      setShowFrustrated(false);
+      setFrustratedReason('');
+      qc.invalidateQueries({ queryKey: ['shift', id] });
+      qc.invalidateQueries({ queryKey: ['my-calls'] });
+    },
+  });
+
   const signMut = useMutation({
     mutationFn: (logId: string) => callLogsApi.sign(logId),
     onSuccess: () => {
@@ -956,19 +969,6 @@ export default function CallDetail() {
   // Other carers on this same call — so the carer can see who they're working
   // alongside. On a house visit they are in the resident slots, and one person
   // can hold two places, so dedupe. Excludes themselves.
-  // Attended but not delivered. Recorded against the visit at the door, which
-  // is where the carer knows it — a locked door reported from the office an
-  // hour later has already been logged as a missed call.
-  const frustratedMut = useMutation({
-    mutationFn: () => clockApi.reportFrustrated(id!, frustratedReason.trim()),
-    onSuccess: () => {
-      setShowFrustrated(false);
-      setFrustratedReason('');
-      qc.invalidateQueries({ queryKey: ['shift', id] });
-      qc.invalidateQueries({ queryKey: ['my-calls'] });
-    },
-  });
-
   const coCarers = (isHouse
     ? [...new Map(
         (shift.residentSlots ?? [])
