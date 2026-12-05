@@ -15,6 +15,7 @@ import type { RiskVal, HazardVal, YesNoVal } from '../lib/riskAssessmentSchema';
 import { formatTime12h } from '../lib/time';
 import { mapsUrl } from '../lib/maps';
 import { allergyRecorded, hasAllergies, dnacprLabel, parseComms, commsLabel } from '../lib/clientSafety';
+import { useAuth } from '../contexts/AuthContext';
 
 type Tab = 'info' | 'care' | 'service' | 'emar' | 'risk';
 
@@ -66,12 +67,16 @@ const telHref = (phone?: string | null) => (phone ? `tel:${phone.replace(/\s+/g,
 export default function ServiceUserDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { features } = useAuth();
+
   // ?tab= lets the visit screen open this page straight on the section the
   // carer asked for, instead of landing on Info and making them hunt.
   const [params] = useSearchParams();
   const requested = params.get('tab') as Tab | null;
   const [tab, setTab] = useState<Tab>(
-    requested && ['info', 'care', 'service', 'emar', 'risk'].includes(requested) ? requested : 'info',
+    requested && ['info', 'care', 'service', 'emar', 'risk'].includes(requested)
+      && !(requested === 'risk' && !features.riskAssessments)
+      ? requested : 'info',
   );
   const [pspSection, setPspSection] = useState(PSP_SECTIONS[0].id);
   const [raFormType, setRaFormType] = useState(RA_TYPES[0].type);
@@ -98,13 +103,13 @@ export default function ServiceUserDetail() {
   const { data: raSummaries = [] } = useQuery({
     queryKey: ['risk-assessments', id],
     queryFn: () => riskAssessmentsApi.list(id!),
-    enabled: !!id && tab === 'risk',
+    enabled: !!id && tab === 'risk' && features.riskAssessments,
   });
 
   const { data: riskAssessment } = useQuery({
     queryKey: ['risk-assessment', id, raFormType],
     queryFn: () => riskAssessmentsApi.get(id!, raFormType),
-    enabled: !!id && tab === 'risk',
+    enabled: !!id && tab === 'risk' && features.riskAssessments,
   });
 
   const { data: medications = [] } = useQuery({
@@ -138,11 +143,13 @@ export default function ServiceUserDetail() {
 
   const currentSection = PSP_SECTIONS.find((s) => s.id === pspSection)!;
 
+  // Risk assessments are a Caremid feature; a backend without them has no
+  // route to serve one, so the tab goes rather than opening onto an error.
   const tabs: { key: Tab; label: string }[] = [
     { key: 'info', label: 'Info' },
     { key: 'care', label: 'Care Plan' },
     { key: 'service', label: 'Service Plan' },
-    { key: 'risk', label: 'Risk' },
+    ...(features.riskAssessments ? [{ key: 'risk' as Tab, label: 'Risk' }] : []),
     { key: 'emar', label: 'eMAR' },
   ];
 
@@ -174,6 +181,11 @@ export default function ServiceUserDetail() {
             <Field label="Phone" value={su.phone} href={telHref(su.phone)} />
             <Field label="Site" value={su.site?.name} />
 
+            {/* Allergies, resuscitation status and communication needs are
+                Caremid fields; a backend without them sends nothing, and an
+                empty red banner would read as "no allergies recorded" when the
+                truth is that this system does not record them. */}
+            {features.clientSafety && (<>
             {/* Allergies first. A red banner for a real allergy, amber when
                 nothing has been recorded at all - because blank means nobody
                 asked, and a carer should know which of the two they are
@@ -209,6 +221,7 @@ export default function ServiceUserDetail() {
                 {su.communicationNotes && <p className="text-sm text-blue-900 mt-0.5">{su.communicationNotes}</p>}
               </div>
             )}
+            </>)}
 
             {/* Property access — highlighted so carers can find the entry code fast */}
             {(su.keySafe || su.medsSafeCode) && (

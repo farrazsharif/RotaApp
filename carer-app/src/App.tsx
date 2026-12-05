@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { hydrateOrg, orgIsSettled } from './lib/orgConfig';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -20,6 +20,12 @@ import TimeOff from './pages/TimeOff';
 import ReportIncident from './pages/ReportIncident';
 import History from './pages/History';
 import Announcements from './pages/Announcements';
+
+function GatedPlacement() {
+  const { features } = useAuth();
+  if (!features.placements) return <Navigate to="/" replace />;
+  return <LiveInPlacement />;
+}
 
 function PushRegistration() {
   const { user } = useAuth();
@@ -60,9 +66,12 @@ export default function App() {
           <Route path="/history" element={<ProtectedRoute><History /></ProtectedRoute>} />
           <Route path="/announcements" element={<ProtectedRoute><Announcements /></ProtectedRoute>} />
           <Route path="/call/:id" element={<ProtectedRoute><CallDetail /></ProtectedRoute>} />
-          <Route path="/placement/:id" element={<ProtectedRoute><LiveInPlacement /></ProtectedRoute>} />
           <Route path="/client/:id" element={<ProtectedRoute><ServiceUserDetail /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+          {/* Caremid-only. Routed behind the flag rather than merely hidden, so a
+              stale deep link on a backend without placements lands on Today
+              instead of a screen that cannot load. */}
+          <Route path="/placement/:id" element={<ProtectedRoute><GatedPlacement /></ProtectedRoute>} />
           <Route path="/time-off" element={<ProtectedRoute><TimeOff /></ProtectedRoute>} />
           <Route path="/report-incident" element={<ProtectedRoute><ReportIncident /></ProtectedRoute>} />
         </Routes>

@@ -343,7 +343,7 @@ export default function CallDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { user, features } = useAuth();
   const [note, setNote] = useState('');
   // Visit-checklist ticks, keyed by task id. Present = ticked; refused flag set
   // on the second tap. The visit note is auto-written from these.
@@ -459,7 +459,11 @@ export default function CallDetail() {
 
   // Financial record — only clients whose money the carer handles. The ledger
   // (balance + recent transactions) loads once we know the service user.
-  const handlesMoney = !!(isHouse ? residentRecord?.handlesMoney : shift?.serviceUser?.handlesMoney);
+  // features.finance gates the whole thing: a backend without a money ledger
+  // has no /financial-transactions route, and handlesMoney is a Caremid field
+  // it would never send anyway.
+  const handlesMoney = features.finance
+    && !!(isHouse ? residentRecord?.handlesMoney : shift?.serviceUser?.handlesMoney);
   const { data: ledger } = useQuery({
     queryKey: ['finance', subjectId],
     queryFn: () => financeApi.list(subjectId),
@@ -528,11 +532,14 @@ export default function CallDetail() {
   // the call log instead of the support log. The server expects a support
   // log for a house visit, so the two disagreed and the carer could not
   // clock out. A visit against a house IS supported living.
-  const isSLClient = !!shift?.siteId || shift?.serviceUser?.careType === 'SUPPORTED_LIVING';
+  // Both gated: supported living identifies the visit, the flag says whether
+  // this backend records support logs at all. Caremid Solutions has neither.
+  const isSLClient = features.supportedLiving
+    && (!!shift?.siteId || shift?.serviceUser?.careType === 'SUPPORTED_LIVING');
   const { data: supportLog = [] } = useQuery({
     queryKey: ['support-log', shift?.id],
     queryFn: () => supportLogApi.list(shift!.id),
-    enabled: isSLClient && !!shift?.id,
+    enabled: features.supportLog && isSLClient && !!shift?.id,
     refetchInterval: () => (clockStatus?.clockedIn ? 20000 : false),
   });
   const addEntryMut = useMutation({
@@ -572,7 +579,8 @@ export default function CallDetail() {
   const autoText = composeAuto(tickList);
   // Supported-living client → offer the support-domain chips and fold a summary
   // line into the saved note so the office/history shows what was supported.
-  const isSL = !!shift?.siteId || shift?.serviceUser?.careType === 'SUPPORTED_LIVING';
+  const isSL = features.supportedLiving
+    && (!!shift?.siteId || shift?.serviceUser?.careType === 'SUPPORTED_LIVING');
   const slAutoText = isSL && supportKeys.length ? `Supported with: ${supportKeys.map(domainLabel).join(', ')}.` : '';
   const toggleDomain = (key: string) =>
     setSupportKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
@@ -1104,6 +1112,11 @@ export default function CallDetail() {
               </div>
             );
           })()}
+          {/* Caremid-only fields. Hidden wholesale on a backend that has none,
+              because "Allergies not recorded for this person" is a true and
+              useful warning on Caremid and a lie on a system that has no
+              allergy field to record into. */}
+          {features.clientSafety && (<>
           {/* Allergies on the visit screen itself, above the address. The
               client record carries the full picture, but a carer at the door
               is looking at this screen - an allergy one tap away is an allergy
@@ -1128,6 +1141,7 @@ export default function CallDetail() {
               💬 {parseComms(su?.communicationNeeds).map(commsLabel).join(' \u00b7 ')}
             </p>
           )}
+          </>)}
           {su?.address && (
             <p className="text-base mt-2 leading-snug">
               <a
@@ -1411,7 +1425,7 @@ export default function CallDetail() {
         {/* Daily charts. Only the ones this client is actually on, and only
             once the carer is on the visit — a drink recorded from the rota
             screen is a drink nobody watched them take. */}
-        {su && (clockedIn || done) && (
+        {features.charts && su && (clockedIn || done) && (
           <ChartQuickEntry
             serviceUserId={su.id}
             shiftId={shift.id}

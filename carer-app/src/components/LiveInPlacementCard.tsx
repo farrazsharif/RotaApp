@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import { placementsApi, type MyPlacement } from '../api/placements';
+import { useAuth } from '../contexts/AuthContext';
 
 const isoKey = (s: string) => format(new Date(s), 'yyyy-MM-dd');
 const todayKey = () => format(new Date(), 'yyyy-MM-dd');
@@ -10,7 +11,16 @@ const todayKey = () => format(new Date(), 'yyyy-MM-dd');
 // Renders nothing when the carer has no live-in placements.
 export default function LiveInPlacementCard() {
   const navigate = useNavigate();
-  const { data: placements = [] } = useQuery({ queryKey: ['my-placements'], queryFn: placementsApi.mine });
+  // Live-in placements are a Caremid feature. A backend without them has no
+  // /placements route at all, so the request is skipped rather than left to
+  // 404 — a failing call behind a hidden card is still a failing call.
+  const { features } = useAuth();
+  const { data: placements = [] } = useQuery({
+    queryKey: ['my-placements'],
+    queryFn: placementsApi.mine,
+    enabled: features.placements,
+  });
+  if (!features.placements) return null;
 
   if (placements.length === 0) return null;
 
