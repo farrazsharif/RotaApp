@@ -877,4 +877,31 @@ export async function ensureServiceUserColumns(prisma: any): Promise<void> {
   } catch (e) {
     console.error('ClockRecord unique index guard skipped (likely an existing duplicate — clear it in Attendance, then redeploy):', (e as Error).message);
   }
+
+  // The company code a carer types on first launch. See the OrgCode model and
+  // lib/orgCode.ts. Additive only: a new table, nothing existing altered, which
+  // matters because both deployments are serving live companies while this
+  // ships. The codes themselves are issued by backfillOrgCodes at boot.
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "OrgCode" (
+      "id"        TEXT PRIMARY KEY,
+      "code"      TEXT NOT NULL,
+      "companyId" TEXT,
+      "name"      TEXT NOT NULL,
+      "apiBase"   TEXT NOT NULL,
+      "active"    BOOLEAN NOT NULL DEFAULT true,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await prisma.$executeRawUnsafe(
+    `CREATE UNIQUE INDEX IF NOT EXISTS "OrgCode_code_key" ON "OrgCode"("code")`,
+  );
+
+  // Which carer-app features this company's staff see. Nullable on purpose:
+  // NULL means "not worked out yet", and lib/features.ts fills it in once and
+  // then leaves it alone. Existing rows are untouched by this.
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "Company" ADD COLUMN IF NOT EXISTS "features" TEXT`,
+  );
 }

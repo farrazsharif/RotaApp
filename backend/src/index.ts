@@ -72,6 +72,9 @@ import { normalizeVisitNames } from './lib/normalizeVisitNames';
 import { ensureServiceUserColumns } from './lib/ensureColumns';
 import { topUpPermanentSeries } from './lib/topUpPermanentSeries';
 import { rebuildReviewDueAt } from './lib/reviewDue';
+import { backfillOrgCodes } from './lib/orgCode';
+import { authLimiter } from './middleware/rateLimit';
+import { resolveOrgCode } from './controllers/publicController';
 import { handleWebhook } from './controllers/billingController';
 import { startShiftReminders } from './lib/shiftReminders';
 
@@ -180,6 +183,11 @@ app.get('/health', async (_req, res) => {
   }
 });
 
+// Public, unauthenticated: the carer types a company code on first launch and
+// has nowhere to log in to until this answers. Rate-limited like the other
+// pre-auth routes so it cannot be hammered.
+app.get('/api/public/org/:code', authLimiter, resolveOrgCode);
+
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/shifts', shiftRoutes);
@@ -254,6 +262,8 @@ server.listen(PORT, () => {
     // Fill in the cached review dates from the blobs they come from. Batched,
     // idempotent, and a no-op once every row already agrees.
     .then(() => rebuildReviewDueAt(prisma))
+    // Every company needs a code before the app can ask for one.
+    .then(() => backfillOrgCodes(prisma))
     .then(() => topUpPermanentSeries(prisma))
     .catch((e) => console.error('Column guard / permanent top-up failed:', e));
   // Keep permanent visits rolling forward while the server stays up.

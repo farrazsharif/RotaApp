@@ -33,6 +33,45 @@ model Company {
   currentPeriodEnd     DateTime?
   seats                Int? // for PER_SEAT plans: billed carer count
 
+  // Which carer-app features this company's staff see, as a JSON object (see
+  // lib/features.ts). One carer app now serves more than one backend, so it has
+  // to be TOLD what exists rather than assuming - a Caremid-only screen calling
+  // an endpoint a different deployment has never had would 404 in a carer's
+  // face mid-visit.
+  //
+  // Derived once from what the company actually has, then STORED. It is never
+  // re-derived, because a flag that followed the data would make a screen
+  // appear or vanish on a carer's phone because somebody in the office edited
+  // a client record.
+  features             String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// The company code a carer types on first launch, and the backend it points at.
+//
+// Apple rejected the near-identical second carer app under Guideline 4.3(a), so
+// the two became one app. It cannot know which system a carer belongs to, so
+// the carer tells it: one code, six digits, issued per company.
+//
+// Digits rather than a name on purpose. A name-shaped code would let anyone
+// test whether a company is on the system; a number gives nothing away, and a
+// wrong guess returns the same 404 as a well-formed one.
+//
+// `companyId` is null for a company living on ANOTHER deployment - Caremid
+// hosts the registry for everyone, but only knows its own tenants as rows.
+//
+// Deliberately NOT in TENANT_MODELS (lib/prisma.ts): the lookup is public and
+// unauthenticated, so there is no tenant in scope when it runs.
+model OrgCode {
+  id        String  @id @default(cuid())
+  code      String  @unique
+  companyId String?
+  name      String
+  apiBase   String
+  active    Boolean @default(true)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
