@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../lib/prisma';
+import { ensureOrgCode } from '../lib/orgCode';
 import { runWithoutScope } from '../lib/tenantContext';
 import { ensureDefaultRoles } from '../lib/defaultRoles';
 import { Role } from '../constants';
@@ -90,6 +91,12 @@ export async function signup(req: Request, res: Response) {
       return { user, company };
     }),
   );
+
+  // Issue this company's carer-app code. Outside the transaction and never
+  // fatal: the code can be issued again by the boot backfill, but a signup that
+  // has already created a company and an admin must not be rolled back for it.
+  await runWithoutScope(() => ensureOrgCode(prisma, { id: company.id, name: company.name }))
+    .catch((e) => console.error('Org code not issued at signup:', (e as Error).message));
 
   // Welcome them. Fire-and-forget on purpose: a mail outage must not fail a
   // signup that has already created the company, and the person is about to

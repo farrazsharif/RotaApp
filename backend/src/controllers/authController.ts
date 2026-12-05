@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { randomBytes } from 'crypto';
 import { prisma } from '../lib/prisma';
+import { featuresForCompany } from '../lib/features';
 import { AuthRequest } from '../middleware/auth';
 import { Role } from '../constants';
 import { sendEmail, resetPasswordEmail } from '../lib/email';
@@ -65,7 +66,10 @@ export async function login(req: Request, res: Response) {
   } as jwt.SignOptions);
 
   const { password: _, ...safeUser } = user;
-  res.json({ token, user: safeUser });
+  // What this company's carers may see. The one carer app now serves more
+  // than one backend, so it has to be told what exists rather than assume.
+  const features = await featuresForCompany(prisma, user.companyId);
+  res.json({ token, user: safeUser, features });
 }
 
 export async function getMe(req: AuthRequest, res: Response) {
@@ -92,6 +96,9 @@ export async function getMe(req: AuthRequest, res: Response) {
     ...safeUser,
     customRole: customRole ? { id: customRole.id, name: customRole.name, baseType: customRole.baseType } : null,
     capabilities,
+    // Sent here as well as on login so an app that has been open for days
+    // still learns about a flag that changed, without a sign-out.
+    features: await featuresForCompany(prisma, user.companyId),
   });
 }
 
