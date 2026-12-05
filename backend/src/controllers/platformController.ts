@@ -37,6 +37,14 @@ export async function listCompanies(req: AuthRequest, res: Response) {
       orderBy: { createdAt: 'asc' },
     }),
   );
+  // The six-digit code this company's carers type into the app on first launch.
+  // Shown here because this is where somebody looks a company up when they need
+  // to tell its staff how to get in.
+  const codes = await runWithoutScope(() =>
+    prisma.orgCode.findMany({ where: { companyId: { not: null } }, select: { companyId: true, code: true } }),
+  );
+  const codeBy = new Map(codes.map((r) => [r.companyId as string, r.code]));
+
   const ownerBy = new Map<string, { name: string; email: string; phone: string | null }>();
   for (const a of admins) {
     if (!a.companyId || ownerBy.has(a.companyId)) continue;
@@ -61,6 +69,7 @@ export async function listCompanies(req: AuthRequest, res: Response) {
       staff: staffBy.get(c.id) ?? 0,
       serviceUsers: suBy.get(c.id) ?? 0,
       createdAt: c.createdAt,
+      orgCode: codeBy.get(c.id) ?? null,
       owner: ownerBy.get(c.id) ?? null,
     };
   });
@@ -74,7 +83,8 @@ export async function listCompanies(req: AuthRequest, res: Response) {
     rows = rows.filter((r) => r.name.toLowerCase().includes(q)
       || r.slug.includes(q)
       || (r.owner?.name ?? '').toLowerCase().includes(q)
-      || (r.owner?.email ?? '').toLowerCase().includes(q));
+      || (r.owner?.email ?? '').toLowerCase().includes(q)
+      || (r.orgCode ?? '').includes(q));
   }
 
   // Headline metrics computed over ALL companies (ignore filters).
