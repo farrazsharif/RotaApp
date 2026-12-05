@@ -33,6 +33,8 @@ export interface ResidentSlotInput {
 }
 
 export interface CreateShiftData {
+  /** Per-visit override of the client's flag. null = inherit. */
+  timeCritical?: boolean | null;
   userId?: string | null;
   serviceUserId?: string;
   // Supported Living: book the visit against the HOUSE instead of one resident.

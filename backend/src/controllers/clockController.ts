@@ -41,7 +41,7 @@ export async function myCalls(req: AuthRequest, res: Response) {
       ],
     },
     include: {
-      serviceUser: { select: { id: true, firstName: true, lastName: true, address: true, postcode: true } },
+      serviceUser: { select: { id: true, firstName: true, lastName: true, address: true, postcode: true, timeCritical: true } },
       run: { select: { id: true, name: true, color: true } },
       clockRecords: { where: { userId: req.user!.id }, select: { id: true, userId: true, clockIn: true, clockOut: true } },
       // Who else is on the call. Needed because the Today screen works out

@@ -151,6 +151,7 @@ function buildData(body: Record<string, unknown>) {
   if (body.needsMobility !== undefined) data.needsMobility = !!body.needsMobility;
   if (body.needsPersonalCare !== undefined) data.needsPersonalCare = !!body.needsPersonalCare;
   if (body.handlesMoney !== undefined) data.handlesMoney = !!body.handlesMoney;
+  if (body.timeCritical !== undefined) data.timeCritical = !!body.timeCritical;
   if (body.financeOpeningBalance !== undefined) {
     const n = Number(body.financeOpeningBalance);
     data.financeOpeningBalance = isNaN(n) ? 0 : n;

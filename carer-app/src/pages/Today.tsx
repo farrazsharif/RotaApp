@@ -344,6 +344,15 @@ function CallCard({ shift, highlighted, done, clockedIn, coverRequested, showDat
       )}
       <p className="text-lg font-semibold mt-1">{name}</p>
       <div className="flex items-center gap-1.5 flex-wrap">
+        {/* The visit's own setting wins; otherwise the client's. Shown even on
+            a finished call, so a carer looking back can see why it mattered. */}
+        {(shift.timeCritical ?? shift.serviceUser?.timeCritical) && (
+          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+            active || (highlighted && !done) ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800'
+          }`}>
+            ⏰ TIME CRITICAL
+          </span>
+        )}
         {shift.visitName && (
           <p className={`text-sm ${highlighted && !done ? 'text-blue-100' : 'text-gray-500'}`}>{shift.visitName}</p>
         )}

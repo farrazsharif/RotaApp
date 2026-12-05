@@ -167,6 +167,8 @@ export interface Shift {
   role?: string;
   notes?: string;
   givesMedication?: boolean;
+  // Per-visit override of the client's flag. null/undefined = inherit.
+  timeCritical?: boolean | null;
   status: ShiftStatus;
   published: boolean;
   createdAt: string;
@@ -547,6 +549,9 @@ export interface ServiceUser {
   needsMobility: boolean;
   needsPersonalCare: boolean;
   handlesMoney?: boolean;
+  // Their visits must happen close to the booked time. A visit can override
+  // it, so always read shift.timeCritical ?? this.
+  timeCritical?: boolean;
   financeOpeningBalance?: number;
   careNotes?: string;
   // Blank means not recorded, never "none" - see lib/clientSafety.
@@ -603,6 +608,9 @@ export interface FinanceLedger {
   serviceUserId: string;
   clientName: string;
   handlesMoney: boolean;
+  // Their visits must happen close to the booked time. A visit can override
+  // it, so always read shift.timeCritical ?? this.
+  timeCritical?: boolean;
   openingBalance: number;
   currentBalance: number;
   transactions: FinancialTransaction[];

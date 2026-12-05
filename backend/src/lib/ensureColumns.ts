@@ -898,6 +898,16 @@ export async function ensureServiceUserColumns(prisma: any): Promise<void> {
     `CREATE UNIQUE INDEX IF NOT EXISTS "OrgCode_code_key" ON "OrgCode"("code")`,
   );
 
+  // Their visits must happen close to the booked time - see the two
+  // timeCritical fields. The client's is the default; the visit's overrides it,
+  // and is nullable because NULL means inherit.
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "ServiceUser" ADD COLUMN IF NOT EXISTS "timeCritical" BOOLEAN NOT NULL DEFAULT false`,
+  );
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "Shift" ADD COLUMN IF NOT EXISTS "timeCritical" BOOLEAN`,
+  );
+
   // Attended but not delivered - see Shift.frustrated.
   await prisma.$executeRawUnsafe(
     `ALTER TABLE "Shift" ADD COLUMN IF NOT EXISTS "frustrated" BOOLEAN NOT NULL DEFAULT false`,

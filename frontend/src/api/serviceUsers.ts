@@ -52,6 +52,8 @@ export interface ServiceUserData {
   needsMobility?: boolean;
   needsPersonalCare?: boolean;
   handlesMoney?: boolean;
+  /** Their visits must happen close to the booked time; a visit can override. */
+  timeCritical?: boolean;
   financeOpeningBalance?: number;
   careNotes?: string;
   // Blank is "not recorded", never "none" - see lib/clientSafety.

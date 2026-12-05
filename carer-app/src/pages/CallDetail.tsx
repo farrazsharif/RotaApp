@@ -1169,6 +1169,17 @@ export default function CallDetail() {
               </a>
             </p>
           )}
+          {/* The visit's own setting wins; otherwise the client's. A full
+              banner rather than a chip: this is the screen a carer reads
+              before setting off, and being late here has consequences a late
+              visit elsewhere does not — a missed insulin, a medicine outside
+              its window, a hoist with nobody to help. */}
+          {(shift.timeCritical ?? su?.timeCritical) && (
+            <div className="mt-2 rounded-lg bg-amber-50 border border-amber-300 px-3 py-2">
+              <p className="text-xs font-bold text-amber-900">⏰ TIME CRITICAL VISIT</p>
+              <p className="text-xs text-amber-800">This call must happen close to the time above. If you are going to be late, tell the office now.</p>
+            </div>
+          )}
           {su?.phone && <p className="text-sm text-gray-500">📞 {su.phone}</p>}
           {/* The code to get in, on the screen the carer is already looking at
               while stood at the door. It lives on the client record too, but

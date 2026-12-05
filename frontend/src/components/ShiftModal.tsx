@@ -36,6 +36,10 @@ interface FormValues {
   role: string;
   notes: string;
   givesMedication: boolean;
+  // Tri-state, carried as a string because that is what a <select> gives back.
+  // 'inherit' is not the same as 'no': one defers to the client's own setting,
+  // the other overrules it for this visit.
+  timeCritical: 'inherit' | 'yes' | 'no';
 }
 
 const WEEKDAYS = [
@@ -190,10 +194,11 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
         role: shift.role || '',
         notes: shift.notes || '',
         givesMedication: shift.givesMedication !== false,
+        timeCritical: shift.timeCritical == null ? 'inherit' : shift.timeCritical ? 'yes' : 'no',
       });
       setVisitNameCustomOpen(!!shift.visitName && !VISIT_PRESETS.includes(shift.visitName));
     } else {
-      reset({ userId: '', date: defaultDate || format(new Date(), 'yyyy-MM-dd'), startTime: '09:00', endTime: '17:00', serviceUserId: '', visitName: '', givesMedication: true });
+      reset({ userId: '', date: defaultDate || format(new Date(), 'yyyy-MM-dd'), startTime: '09:00', endTime: '17:00', serviceUserId: '', visitName: '', givesMedication: true, timeCritical: 'inherit' });
       setVisitNameCustomOpen(false);
     }
   }, [shift, defaultDate, reset]);
@@ -481,6 +486,7 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
       role: values.role || undefined,
       notes: values.notes || undefined,
       givesMedication: values.givesMedication,
+      timeCritical: values.timeCritical === 'inherit' ? null : values.timeCritical === 'yes',
       // null (not undefined) so clearing the run actually removes it.
       runId: runId || null,
     };
@@ -1118,6 +1124,17 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
               <div>
                 <label className="label">Position / Role</label>
                 <input {...register('role')} placeholder="e.g. Stockport Carer" className="input" />
+              </div>
+
+              {/* Same three states as the create form. See the note there. */}
+              <div className="rounded-lg border border-gray-200 p-3">
+                <label className="label mb-1">Time critical</label>
+                <select {...register('timeCritical')} className="input">
+                  <option value="inherit">Follow the client’s setting</option>
+                  <option value="yes">Yes — this visit must be on time</option>
+                  <option value="no">No — this visit is flexible</option>
+                </select>
+                <p className="text-xs text-gray-500 mt-1">Carers see a warning on the visit when it is time critical.</p>
               </div>
 
               <label className="flex items-start gap-2 rounded-lg border border-gray-200 p-3 cursor-pointer">

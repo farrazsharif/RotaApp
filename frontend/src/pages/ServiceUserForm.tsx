@@ -102,7 +102,7 @@ const emptyForm: FormState = {
   gpName: '', gpPractice: '', gpPhone: '', gpAddress: '',
   pharmacyName: '', pharmacyPhone: '', pharmacyAddress: '',
   needsMedication: false, needsMobility: false, needsPersonalCare: false,
-  handlesMoney: false, financeOpeningBalance: 0, careNotes: '',
+  handlesMoney: false, timeCritical: false, financeOpeningBalance: 0, careNotes: '',
   allergies: '', dnacprStatus: '', dnacprLocation: '', communicationNeeds: '', communicationNotes: '',
   contractedWeeklyHours: null,
   visitDuration: 30, preferredCaregiverIds: [],
@@ -161,7 +161,7 @@ export default function ServiceUserForm() {
       gpName: su.gpName || '', gpPractice: su.gpPractice || '', gpPhone: su.gpPhone || '', gpAddress: su.gpAddress || '',
       pharmacyName: su.pharmacyName || '', pharmacyPhone: su.pharmacyPhone || '', pharmacyAddress: su.pharmacyAddress || '',
       needsMedication: su.needsMedication, needsMobility: su.needsMobility, needsPersonalCare: su.needsPersonalCare,
-      handlesMoney: su.handlesMoney ?? false, financeOpeningBalance: su.financeOpeningBalance ?? 0,
+      handlesMoney: su.handlesMoney ?? false, timeCritical: su.timeCritical ?? false, financeOpeningBalance: su.financeOpeningBalance ?? 0,
       careNotes: su.careNotes || '', contractedWeeklyHours: su.contractedWeeklyHours ?? null, visitDuration: su.visitDuration,
       allergies: su.allergies || '', dnacprStatus: su.dnacprStatus || '', dnacprLocation: su.dnacprLocation || '',
       communicationNeeds: su.communicationNeeds || '', communicationNotes: su.communicationNotes || '',
@@ -508,6 +508,16 @@ export default function ServiceUserForm() {
           </label>
         </div>
         <div className="mt-3 border-t border-gray-100 pt-3">
+          {/* The default for all their visits. A single visit can override it
+              on the rota, so this is "their calls are time-bound", not "every
+              one of them is". */}
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={!!form.timeCritical} onChange={(e) => setForm({ ...form, timeCritical: e.target.checked })} />
+            Time critical — their visits must happen close to the booked time
+          </label>
+          <p className="text-xs text-gray-500 ml-6 mb-3">
+            Carers see a warning on the visit. Use it where being late has a consequence: insulin before a meal, a time-bound medicine, a double-up.
+          </p>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={!!form.handlesMoney} onChange={(e) => setForm({ ...form, handlesMoney: e.target.checked })} />
             Manage this client's money (financial transactions)

@@ -13,7 +13,7 @@ import { growSeries, loadRespiteLookup } from '../lib/seriesGeneration';
 const shiftInclude = {
   user: { select: { id: true, firstName: true, lastName: true, email: true, role: true } },
   coverCarers: { select: { id: true, firstName: true, lastName: true } },
-  serviceUser: { select: { id: true, firstName: true, lastName: true, address: true, postcode: true, careType: true, handlesMoney: true, careTasks: true, allergies: true, dnacprStatus: true, communicationNeeds: true, careCharts: true, fluidTargetMl: true, repositionHours: true, keySafe: true, status: true, statusUpdatedAt: true, statusChanges: { select: { status: true, effectiveAt: true }, orderBy: { effectiveAt: 'asc' as const } }, site: { select: { id: true, name: true, color: true, order: true } } } },
+  serviceUser: { select: { id: true, firstName: true, lastName: true, address: true, postcode: true, careType: true, handlesMoney: true, careTasks: true, allergies: true, dnacprStatus: true, communicationNeeds: true, careCharts: true, fluidTargetMl: true, repositionHours: true, keySafe: true, timeCritical: true, status: true, statusUpdatedAt: true, statusChanges: { select: { status: true, effectiveAt: true }, orderBy: { effectiveAt: 'asc' as const } }, site: { select: { id: true, name: true, color: true, order: true } } } },
   run: { select: { id: true, name: true, color: true } },
   clockRecords: { select: { id: true, userId: true, clockIn: true, clockOut: true } },
   // Supported Living house shifts: who is required for which resident, and who
@@ -325,7 +325,7 @@ function houseCover(slotInputs: Array<{ userId?: string | null }>): number {
 }
 
 export async function createShift(req: AuthRequest, res: Response) {
-  const { userId, serviceUserId, siteId, slots, date, startTime, endTime, visitName, cover, coverCarerIds, role, notes, repeat, runId, givesMedication } = req.body;
+  const { userId, serviceUserId, siteId, slots, date, startTime, endTime, visitName, cover, coverCarerIds, role, notes, repeat, runId, givesMedication, timeCritical } = req.body;
   if (!date || !startTime || !endTime) {
     return res.status(400).json({ error: 'date, startTime, endTime required' });
   }
@@ -372,6 +372,10 @@ export async function createShift(req: AuthRequest, res: Response) {
     role: role || null,
     notes: notes || null,
     givesMedication: givesMedication !== false,
+    // undefined/null means inherit the client's flag, so it is passed through
+    // rather than coerced - false here would mean "this one is NOT critical",
+    // which is a different statement from "ask the client record".
+    timeCritical: timeCritical === undefined || timeCritical === null ? null : !!timeCritical,
     runId: runId || null,
     // New shifts start as drafts — carers won't see them until a manager
     // explicitly publishes (see publishShift / publishBulkShifts below).
@@ -514,7 +518,7 @@ async function resolveVisitShiftIds(
 }
 
 export async function updateShift(req: AuthRequest, res: Response) {
-  const { date, startTime, endTime, visitName, cover, coverCarerIds, role, notes, status, serviceUserId, userId, runId, givesMedication,
+  const { date, startTime, endTime, visitName, cover, coverCarerIds, role, notes, status, serviceUserId, userId, runId, givesMedication, timeCritical,
     assignScope, assignDays, assignFrom, assignTo } = req.body;
   // Whether this edit should also apply to future occurrences of the same visit.
   const propagate = assignScope === 'days' || assignScope === 'future' || assignScope === 'range';
@@ -561,6 +565,7 @@ export async function updateShift(req: AuthRequest, res: Response) {
   if (role !== undefined) data.role = role;
   if (notes !== undefined) data.notes = notes;
   if (givesMedication !== undefined) data.givesMedication = !!givesMedication;
+  if (timeCritical !== undefined) data.timeCritical = timeCritical === null ? null : !!timeCritical;
   if (status !== undefined) data.status = status;
   if (runId !== undefined) data.runId = runId || null;
 
@@ -578,6 +583,7 @@ export async function updateShift(req: AuthRequest, res: Response) {
     if (role !== undefined) sibData.role = role;
     if (notes !== undefined) sibData.notes = notes;
     if (givesMedication !== undefined) sibData.givesMedication = !!givesMedication;
+    if (timeCritical !== undefined) sibData.timeCritical = timeCritical === null ? null : !!timeCritical;
     if (runId !== undefined) sibData.runId = runId || null;
     if (Object.keys(sibData).length > 0) {
       await prisma.shift.updateMany({ where: { id: { in: siblingIds } }, data: sibData });

@@ -24,6 +24,9 @@ export interface ServiceUserBrief {
   // carer at the door is looking at CallDetail, and hunting for the code
   // elsewhere is a carer arriving late to somebody waiting.
   keySafe?: string | null;
+  // Their visits must happen close to the booked time. A visit can override
+  // it, so always read shift.timeCritical ?? this, never this on its own.
+  timeCritical?: boolean;
   // Which daily charts this person is on, and the targets that make the
   // running totals mean something to the carer standing there.
   careCharts?: string | null; // JSON array of chart kinds
@@ -51,6 +54,9 @@ export interface ServiceUser {
   preferredName?: string | null;
   // Property entry — carers need these to get in and to reach the meds.
   keySafe?: string | null;
+  // Their visits must happen close to the booked time. A visit can override
+  // it, so always read shift.timeCritical ?? this, never this on its own.
+  timeCritical?: boolean;
   // Blank is "not recorded", never "none" - see lib/clientSafety.
   allergies?: string | null;
   dnacprStatus?: string | null;
@@ -160,6 +166,8 @@ export interface Shift {
   // True when the visit has any record — a call log or a support-log entry.
   // Set by the shift list endpoint; drives the "recorded vs to record" markers.
   logged?: boolean;
+  // Per-visit override of the client's flag. null/undefined = inherit.
+  timeCritical?: boolean | null;
   // Attended but not delivered - the carer travelled and could not do the
   // visit. Distinct from CANCELLED, which is called off in advance.
   frustrated?: boolean;

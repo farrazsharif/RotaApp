@@ -291,6 +291,11 @@ model ServiceUser {
   // (money spent on this client's behalf) during visits, and the office sees a
   // ledger. Off for most clients. financeOpeningBalance seeds the running balance.
   handlesMoney             Boolean   @default(false)
+  // Their visits must happen close to the booked time - insulin before a meal,
+  // a time-bound medicine, a hoist that needs two people who are both booked
+  // elsewhere after. A visit can override it, so always read
+  // shift.timeCritical ?? this, never this alone.
+  timeCritical             Boolean   @default(false)
   financeOpeningBalance    Float     @default(0)
   careNotes                String?
   // Allergies, shown to a carer before they start. Null means NOBODY HAS
@@ -1151,6 +1156,10 @@ model Shift {
   role                String?
   notes               String?
   givesMedication     Boolean   @default(true) // does the carer administer meds on this visit? off for personal-care-only visits
+  // Per-visit override of the client's timeCritical flag. NULL means inherit:
+  // most of a person's calls are flexible and one of them is not, and the
+  // office needs to be able to say which without flagging the whole package.
+  timeCritical        Boolean?
   ecmNote             String? // ECM: reason/explanation for a short or missed visit
   // Attended but not delivered - the carer got there and could not do the
   // visit: no access, or the person refused. A "frustrated" call in the trade,
