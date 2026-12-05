@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { hydrateOrg, orgIsSettled } from './lib/orgConfig';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import LiveSync from './components/LiveSync';
@@ -6,6 +8,7 @@ import ClockNotificationTaps from './components/ClockNotificationTaps';
 import AndroidBackButton from './components/AndroidBackButton';
 import { usePushSubscription } from './lib/usePushSubscription';
 import Login from './pages/Login';
+import CompanyCode from './pages/CompanyCode';
 import SetPassword from './pages/SetPassword';
 import Today from './pages/Today';
 import Rota from './pages/Rota';
@@ -25,6 +28,23 @@ function PushRegistration() {
 }
 
 export default function App() {
+  // Which company this phone belongs to, settled before anything else renders.
+  //
+  // `null` means we have not looked yet — the durable copy lives in Capacitor
+  // Preferences and only answers asynchronously, and flashing the code screen
+  // at a carer who is already set up would be worse than a blank moment.
+  const [settled, setSettled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    hydrateOrg().finally(() => setSettled(orgIsSettled()));
+  }, []);
+
+  if (settled === null) return null;
+  // A fresh install, or someone who has signed out and switched organisation.
+  // An existing session never lands here: orgIsSettled() counts a stored token
+  // as settled, so an app update cannot lock a working carer out.
+  if (!settled) return <CompanyCode onDone={() => setSettled(true)} />;
+
   return (
     <AuthProvider>
       <BrowserRouter>

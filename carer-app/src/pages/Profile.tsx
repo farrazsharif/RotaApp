@@ -1,14 +1,28 @@
 import { useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
+import { clearOrg, currentOrg } from '../lib/orgConfig';
 
 export default function Profile() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
+  const org = currentOrg();
+
   function handleLogout() {
     logout();
     navigate('/login');
+  }
+
+  // Changing which company this phone belongs to. Signs out first on purpose:
+  // the session belongs to the old backend and would be meaningless against
+  // the new one, and leaving it behind would show a carer another company's
+  // name while still holding somebody else's token.
+  async function handleSwitchOrg() {
+    if (!confirm('Switch to a different organisation? You will need your company code and your login.')) return;
+    logout();
+    await clearOrg();
+    window.location.reload();
   }
 
   return (
@@ -57,6 +71,17 @@ export default function Profile() {
         className="w-full mt-4 bg-white border border-red-200 text-red-600 rounded-xl py-3 font-semibold"
       >
         Log Out
+      </button>
+
+      {/* Which company this phone is pointed at, and the way back out of it.
+          Quiet and at the bottom: almost nobody needs it, but a carer who moves
+          between providers, or who typed the wrong code, has no other route. */}
+      <button
+        onClick={handleSwitchOrg}
+        className="w-full mt-3 text-center text-xs text-gray-500 py-2"
+      >
+        {org?.name ? <>Signed in to <span className="font-medium text-gray-700">{org.name}</span> · </> : null}
+        Switch organisation
       </button>
     </Layout>
   );
