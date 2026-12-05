@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { clockIn, clockOut, getClockStatus, listClockRecords, listActiveClockRecords, updateClockRecord, deleteClockRecord, createClockRecord, createOwnClockRecord, setClockTimes, myCalls, dueMeds, shiftMeds } from '../controllers/clockController';
+import { clockIn, clockOut, reportFrustrated, getClockStatus, listClockRecords, listActiveClockRecords, updateClockRecord, deleteClockRecord, createClockRecord, createOwnClockRecord, setClockTimes, myCalls, dueMeds, shiftMeds } from '../controllers/clockController';
 import { authenticate, requireRole } from '../middleware/auth';
 import { requirePermission } from '../middleware/permissions';
 
@@ -12,6 +12,8 @@ router.get('/due-meds', dueMeds);
 router.get('/shift-meds/:shiftId', shiftMeds);
 router.post('/in', clockIn);
 router.post('/out', clockOut);
+// Carer-facing: report a visit as frustrated (no access / refused) at the door.
+router.post('/frustrated', reportFrustrated);
 router.get('/status', getClockStatus);
 router.get('/active', requirePermission('manage_schedule'), listActiveClockRecords);
 router.get('/records', listClockRecords);

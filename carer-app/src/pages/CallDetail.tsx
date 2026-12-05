@@ -358,6 +358,8 @@ export default function CallDetail() {
   const [autoClosed, setAutoClosed] = useState<{ shiftId: string | null; pendingMeds: string[] } | null>(null);
   const [clockInError, setClockInError] = useState<string | null>(null);
   const [shortFix, setShortFix] = useState(false);
+  const [showFrustrated, setShowFrustrated] = useState(false);
+  const [frustratedReason, setFrustratedReason] = useState('');
   const [logSent, setLogSent] = useState(false);
   const [showHandover, setShowHandover] = useState(false);
   const [handoverTo, setHandoverTo] = useState('');
@@ -954,6 +956,19 @@ export default function CallDetail() {
   // Other carers on this same call — so the carer can see who they're working
   // alongside. On a house visit they are in the resident slots, and one person
   // can hold two places, so dedupe. Excludes themselves.
+  // Attended but not delivered. Recorded against the visit at the door, which
+  // is where the carer knows it — a locked door reported from the office an
+  // hour later has already been logged as a missed call.
+  const frustratedMut = useMutation({
+    mutationFn: () => clockApi.reportFrustrated(id!, frustratedReason.trim()),
+    onSuccess: () => {
+      setShowFrustrated(false);
+      setFrustratedReason('');
+      qc.invalidateQueries({ queryKey: ['shift', id] });
+      qc.invalidateQueries({ queryKey: ['my-calls'] });
+    },
+  });
+
   const coCarers = (isHouse
     ? [...new Map(
         (shift.residentSlots ?? [])
@@ -1328,6 +1343,72 @@ export default function CallDetail() {
           <p className="font-semibold text-gray-800">⚠️ Report an incident</p>
           <p className="text-sm text-gray-500 mt-0.5">A fall, an injury, a near miss — anything the office needs to know about.</p>
         </button>
+
+        {/* Attended but could not be delivered: no access, or refused.
+            Deliberately separate from cancelling — cancelled means called off
+            before anyone set out, and a council is owed a different answer for
+            each. Without this a carer at a locked door either leaves the visit
+            looking missed, or clocks in and out of a visit that never
+            happened; both are worse than saying what occurred. */}
+        {shift.frustrated ? (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4">
+            <p className="text-sm font-semibold text-amber-800">⚠ Reported as not delivered</p>
+            {shift.ecmNote && <p className="text-sm text-amber-700 mt-1">{shift.ecmNote}</p>}
+          </div>
+        ) : !done && shiftIsToday ? (
+          <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-200">
+            {!showFrustrated ? (
+              <button onClick={() => setShowFrustrated(true)} className="w-full text-left">
+                <p className="font-semibold text-gray-800">🚪 Couldn’t deliver this visit</p>
+                <p className="text-sm text-gray-500 mt-0.5">No access, or the person refused? Report it now — it’s recorded against this visit.</p>
+              </button>
+            ) : (
+              <div>
+                <p className="font-semibold text-gray-800 mb-2">Why couldn’t the visit be delivered?</p>
+                {/* The four that cover almost every case, as one tap each. The
+                    box underneath stays editable, because the fifth reason is
+                    always the one nobody listed. */}
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {['No access', 'Person refused', 'Person out', 'Person in hospital'].map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setFrustratedReason(r)}
+                      className={`px-2.5 py-1 rounded-full text-xs border ${frustratedReason === r ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  value={frustratedReason}
+                  onChange={(e) => setFrustratedReason(e.target.value)}
+                  placeholder="Reason (e.g. no answer at the door)"
+                  rows={2}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm mb-3"
+                />
+                {frustratedMut.isError && (
+                  <p className="text-sm text-red-600 mb-2">Could not report this visit. Check your signal and try again.</p>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => frustratedMut.mutate()}
+                    disabled={!frustratedReason.trim() || frustratedMut.isPending}
+                    className="flex-1 rounded-xl bg-amber-600 py-2.5 font-bold text-white disabled:opacity-40"
+                  >
+                    {frustratedMut.isPending ? 'Reporting…' : 'Report not delivered'}
+                  </button>
+                  <button
+                    onClick={() => { setShowFrustrated(false); setFrustratedReason(''); }}
+                    className="rounded-xl border border-gray-300 bg-white px-4 py-2.5 font-semibold text-gray-700"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
 
         {/* Hand over this call to another carer */}
         {!done && !clockedIn && (

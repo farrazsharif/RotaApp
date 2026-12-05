@@ -10,6 +10,10 @@ export const clockApi = {
   // so meds stay visible for review after the call is completed.
   // residentId is only used on a Supported Living house visit, which has no
   // single chart: the carer picks a resident and gets that resident's doses.
+  // The carer got there and could not do the visit: no access, or refused.
+  // Distinct from cancelled, which means called off before anyone travelled.
+  reportFrustrated: (shiftId: string, reason: string) =>
+    api.post('/clock/frustrated', { shiftId, reason }).then((r) => r.data),
   shiftMeds: (shiftId: string, residentId?: string) =>
     api
       .get<{ doses: DueDose[] }>(`/clock/shift-meds/${shiftId}`, { params: residentId ? { residentId } : undefined })

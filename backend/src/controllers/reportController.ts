@@ -525,7 +525,12 @@ export async function ecmReport(req: AuthRequest, res: Response) {
       const clockIn = clock?.clockIn ? new Date(clock.clockIn) : null;
       const clockOut = clock?.clockOut ? new Date(clock.clockOut) : null;
       const actualMins = clockIn && clockOut ? Math.round((clockOut.getTime() - clockIn.getTime()) / 60000) : null;
-      const status = !clockIn ? 'not_attended' : !clockOut ? 'no_clock_out' : 'attended';
+      // A frustrated visit outranks everything else: the carer travelled and
+      // could not deliver. Reporting it as "not attended" would tell a council
+      // nobody turned up, which is both untrue and the version that counts
+      // against the provider.
+      const status = s.frustrated ? 'frustrated'
+        : !clockIn ? 'not_attended' : !clockOut ? 'no_clock_out' : 'attended';
       const variance = actualMins != null ? actualMins - scheduledMins : null;
       const short = actualMins != null && (actualMins < 15 || variance! <= -10);
       rows.push({
@@ -554,6 +559,7 @@ export async function ecmReport(req: AuthRequest, res: Response) {
   const v = String(view || 'all');
   const out =
     v === 'missed' ? rows.filter((r) => r.status === 'not_attended')
+    : v === 'frustrated' ? rows.filter((r) => r.status === 'frustrated')
     : v === 'recorded' ? rows.filter((r) => r.status !== 'not_attended')
     : v === 'short' ? rows.filter((r) => r.short)
     : rows;

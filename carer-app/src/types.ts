@@ -160,6 +160,10 @@ export interface Shift {
   // True when the visit has any record — a call log or a support-log entry.
   // Set by the shift list endpoint; drives the "recorded vs to record" markers.
   logged?: boolean;
+  // Attended but not delivered - the carer travelled and could not do the
+  // visit. Distinct from CANCELLED, which is called off in advance.
+  frustrated?: boolean;
+  ecmNote?: string | null;
   // Supported Living house visit: one visit covering a whole house, with a
   // carer slot per resident. serviceUserId is empty on these — the carer picks
   // which resident each record is for.

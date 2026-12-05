@@ -1152,6 +1152,11 @@ model Shift {
   notes               String?
   givesMedication     Boolean   @default(true) // does the carer administer meds on this visit? off for personal-care-only visits
   ecmNote             String? // ECM: reason/explanation for a short or missed visit
+  // Attended but not delivered - the carer got there and could not do the
+  // visit: no access, or the person refused. A "frustrated" call in the trade,
+  // and distinct from CANCELLED, which is called off in advance. The council
+  // is owed a different answer for each, so they are recorded separately.
+  frustrated          Boolean   @default(false)
   status              String    @default("SCHEDULED")
   // Cancellation billing: when a visit is cancelled it can still be chargeable
   // (e.g. short-notice cancellation). cancelChargeType is FULL | PERCENT | CUSTOM.

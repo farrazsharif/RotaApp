@@ -898,6 +898,11 @@ export async function ensureServiceUserColumns(prisma: any): Promise<void> {
     `CREATE UNIQUE INDEX IF NOT EXISTS "OrgCode_code_key" ON "OrgCode"("code")`,
   );
 
+  // Attended but not delivered - see Shift.frustrated.
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "Shift" ADD COLUMN IF NOT EXISTS "frustrated" BOOLEAN NOT NULL DEFAULT false`,
+  );
+
   // Which carer-app features this company's staff see. Nullable on purpose:
   // NULL means "not worked out yet", and lib/features.ts fills it in once and
   // then leaves it alone. Existing rows are untouched by this.

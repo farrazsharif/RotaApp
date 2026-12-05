@@ -509,6 +509,57 @@ export async function clockIn(req: AuthRequest, res: Response) {
   }
 }
 
+/**
+ * The carer got there and could not do the visit: no access, or refused.
+ *
+ * A "frustrated" call, and deliberately NOT the same as cancelled — cancelled
+ * means called off in advance, this means somebody travelled. The council is
+ * owed a different answer for each, and a carer standing at a locked door with
+ * no way to say so either leaves the visit looking missed, or clocks in and
+ * out of a visit that never happened. Both are worse than the truth.
+ *
+ * Recorded at the door rather than phoned in later, because that is when the
+ * carer knows it and when the time is right.
+ */
+export async function reportFrustrated(req: AuthRequest, res: Response) {
+  const { shiftId, reason } = req.body as { shiftId?: string; reason?: string };
+  if (!shiftId) return res.status(400).json({ error: 'shiftId required' });
+
+  const shift = await prisma.shift.findUnique({
+    where: { id: shiftId },
+    include: {
+      coverCarers: { select: { id: true } },
+      residentSlots: { select: { userId: true } },
+    },
+  });
+  if (!shift) return res.status(404).json({ error: 'Visit not found' });
+  if (shift.status === 'CANCELLED') return res.status(400).json({ error: 'This visit is cancelled' });
+
+  // A carer may only report their own visit; the office may report any. House
+  // visits carry their carers in the resident slots, so those count as assigned
+  // too — otherwise nobody on a supported living house could report one.
+  const assigned = shift.userId === req.user!.id
+    || shift.coverCarers.some((c) => c.id === req.user!.id)
+    || shift.residentSlots.some((s) => s.userId === req.user!.id);
+  if (!assigned && req.user!.role === Role.EMPLOYEE) {
+    return res.status(403).json({ error: 'You are not assigned to this visit' });
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: req.user!.id },
+    select: { firstName: true, lastName: true },
+  });
+  const who = user ? `${user.firstName} ${user.lastName}`.trim() : 'a carer';
+  const note = (reason || '').trim() || 'No access';
+  const updated = await prisma.shift.update({
+    where: { id: shiftId },
+    // Who said so and when, alongside the reason: this ends up in the ECM
+    // return to a council, and an unattributed reason is not evidence.
+    data: { frustrated: true, ecmNote: `${note} — reported by ${who} at ${new Date().toISOString()}` },
+  });
+  res.json(updated);
+}
+
 export async function clockOut(req: AuthRequest, res: Response) {
   const record = await prisma.clockRecord.findFirst({
     where: { userId: req.user!.id, clockOut: null },
