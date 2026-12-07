@@ -65,10 +65,33 @@ export function orgIsSettled(): boolean {
   return !!read(KEY_BASE) || !!read('carer_token');
 }
 
-async function prefs() {
+// True only inside the native app. Checked via the global Capacitor injects,
+// so the web bundle never imports Capacitor at all - matching main.tsx.
+function isNativeApp(): boolean {
+  try {
+    return !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } })
+      .Capacitor?.isNativePlatform?.();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Capacitor Preferences, or null when there is none to use.
+ *
+ * Returned INSIDE an object, never on its own. Preferences is a Proxy that
+ * answers every property access, including `then` — and an async function that
+ * returns a thenable is resolved by calling its `.then()`, which on the web
+ * throws UNIMPLEMENTED. That rejection happened outside the try below, took
+ * startup down with it, and left carers looking at a blank white screen.
+ *
+ * Skipped entirely on the web, where localStorage is already the durable store.
+ */
+async function prefs(): Promise<{ api: typeof import('@capacitor/preferences').Preferences } | null> {
+  if (!isNativeApp()) return null;
   try {
     const mod = await import('@capacitor/preferences');
-    return mod.Preferences;
+    return { api: mod.Preferences };
   } catch {
     return null;
   }
@@ -83,9 +106,9 @@ export async function setOrg(org: Org): Promise<void> {
   const p = await prefs();
   if (!p) return;
   await Promise.all([
-    p.set({ key: KEY_BASE, value: org.apiBase }),
-    p.set({ key: KEY_NAME, value: org.name }),
-    p.set({ key: KEY_CODE, value: org.code }),
+    p.api.set({ key: KEY_BASE, value: org.apiBase }),
+    p.api.set({ key: KEY_NAME, value: org.name }),
+    p.api.set({ key: KEY_CODE, value: org.code }),
   ]).catch(() => {});
 }
 
@@ -97,9 +120,9 @@ export async function clearOrg(): Promise<void> {
   const p = await prefs();
   if (!p) return;
   await Promise.all([
-    p.remove({ key: KEY_BASE }),
-    p.remove({ key: KEY_NAME }),
-    p.remove({ key: KEY_CODE }),
+    p.api.remove({ key: KEY_BASE }),
+    p.api.remove({ key: KEY_NAME }),
+    p.api.remove({ key: KEY_CODE }),
   ]).catch(() => {});
 }
 
@@ -116,9 +139,9 @@ export async function hydrateOrg(): Promise<void> {
   if (!p) return;
   try {
     const [base, name, code] = await Promise.all([
-      p.get({ key: KEY_BASE }),
-      p.get({ key: KEY_NAME }),
-      p.get({ key: KEY_CODE }),
+      p.api.get({ key: KEY_BASE }),
+      p.api.get({ key: KEY_NAME }),
+      p.api.get({ key: KEY_CODE }),
     ]);
     if (!base.value) return;
     localStorage.setItem(KEY_BASE, base.value);
