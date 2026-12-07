@@ -4,7 +4,7 @@ import { randomBytes } from 'crypto';
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { Role } from '../constants';
-import { createPasswordSetupToken, portalUrlForRole } from './authController';
+import { createPasswordSetupToken, portalUrlForRole, setPasswordLink } from './authController';
 import { sendEmail, setPasswordEmail } from '../lib/email';
 import { isScoped, staffInScope, staffScopeOr } from '../lib/scope';
 import { logAudit } from '../lib/audit';
@@ -391,7 +391,7 @@ export async function createUser(req: AuthRequest, res: Response) {
 
   if (sendInvite) {
     const token = await createPasswordSetupToken(user.id);
-    const link = `${portalUrlForRole(user.role)}/set-password?token=${token}`;
+    const link = await setPasswordLink(user.role, req.user!.companyId, token);
     sendEmail(user.email, 'Welcome to Caremid — set your password', setPasswordEmail(user.firstName, link));
   }
 
@@ -491,7 +491,7 @@ export async function resendInvite(req: AuthRequest, res: Response) {
   if (user.active) return res.status(400).json({ error: 'This user has already set up their account' });
   await prisma.passwordSetupToken.deleteMany({ where: { userId: user.id } });
   const token = await createPasswordSetupToken(user.id);
-  const link = `${portalUrlForRole(user.role)}/set-password?token=${token}`;
+  const link = await setPasswordLink(user.role, user.companyId, token);
   sendEmail(user.email, 'Welcome to Caremid — set your password', setPasswordEmail(user.firstName, link));
   await logAudit(req, 'INVITE_RESENT', `${user.firstName} ${user.lastName}`, user.email);
   res.json({ message: 'Invite resent', email: user.email });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authApi } from '../api/auth';
+import { currentOrg, lookupCode, setOrg } from '../lib/orgConfig';
 
 export default function SetPassword() {
   const [params] = useSearchParams();
@@ -15,12 +16,26 @@ export default function SetPassword() {
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
 
+  // Settle which backend this phone talks to BEFORE checking the token, or the
+  // check goes to the wrong system and a perfectly good invite reads as expired.
+  //
+  // The code rides in the invite link, so an invited carer never has to be told
+  // one: they tap the link and the phone is set up against the right system on
+  // its own. A link without a code (an older one, or a family invite) falls
+  // through to the default, which is what it has always done.
   useEffect(() => {
     if (!token) { setChecking(false); return; }
-    authApi.checkSetPasswordToken(token)
+    const org = params.get('org');
+    const ready = org && !currentOrg()
+      ? lookupCode(org).then((o) => { if (o) return setOrg(o); }).catch(() => {})
+      : Promise.resolve();
+    ready
+      .then(() => authApi.checkSetPasswordToken(token))
       .then((r) => setValid(!!r.valid))
       .catch(() => setValid(false))
       .finally(() => setChecking(false));
+    // `params` is a stable snapshot for this mount; the token is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   async function handleSubmit(e: React.FormEvent) {
