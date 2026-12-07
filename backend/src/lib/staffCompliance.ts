@@ -157,8 +157,19 @@ export const DEFAULT_REQUIREMENTS: Requirement[] = [
     hint: 'Upload the required number of ID documents (passport, driving licence, etc.) in Documents.' },
   { id: 'dbs', label: 'DBS certificate', type: 'dbs', required: true, appliesTo: 'ALL', tab: 'Documents',
     hint: 'Upload the DBS certificate in Documents.' },
-  { id: 'references', label: 'Reference(s)', type: 'references', required: true, appliesTo: 'ALL', minCount: 1, tab: 'Documents',
-    hint: 'Upload the required number of references in Documents.' },
+  // Two rows rather than one with a count, so a part-finished file reads
+  // honestly: with one reference on file the office should see one tick and
+  // one cross, not a single red line that looks as though nothing was done.
+  //
+  // Reference 2 is LOCAL only. Chasing a second UK-contactable referee for
+  // someone recruited from overseas is often not possible, and a requirement
+  // nobody can satisfy is one the office learns to ignore.
+  //
+  // Both count the same document category; the counts are what separate them.
+  { id: 'references', label: 'Reference 1', type: 'references', required: true, appliesTo: 'ALL', minCount: 1, tab: 'Documents',
+    hint: 'Upload the first reference in Documents.' },
+  { id: 'references2', label: 'Reference 2', type: 'references', required: true, appliesTo: 'LOCAL', minCount: 2, tab: 'Documents',
+    hint: 'Upload the second reference in Documents. Overseas staff need only one.' },
   { id: 'rightToWork', label: 'Right to work', type: 'rightToWork', required: true, appliesTo: 'ALL', tab: 'Right to Work',
     hint: 'Record the right-to-work check (date, method, document seen) on the Right to Work tab.' },
   { id: 'contract', label: 'Employment contract', type: 'contract', required: true, appliesTo: 'ALL', tab: 'Documents',
