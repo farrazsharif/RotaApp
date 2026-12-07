@@ -25,6 +25,28 @@ function siblingUrl(sub: string): string | null {
   try { const u = new URL(base); u.host = u.host.replace(/^[^.]+\./, `${sub}.`); return u.origin; } catch { return null; }
 }
 
+/**
+ * The set-password link, carrying the company code.
+ *
+ * One carer app now serves more than one backend, and a phone that has never
+ * been used has no way to know which. The code in the link settles it, so an
+ * invited carer never has to be told one — they tap the link and are set up
+ * against the right system.
+ */
+export async function setPasswordLink(role: string, companyId: string | null | undefined, token: string): Promise<string> {
+  const base = `${portalUrlForRole(role)}/set-password?token=${token}`;
+  if (!companyId) return base;
+  try {
+    const org = await prisma.orgCode.findFirst({
+      where: { companyId, active: true },
+      select: { code: true },
+    });
+    return org ? `${base}&org=${org.code}` : base;
+  } catch {
+    return base;
+  }
+}
+
 export function portalUrlForRole(role: string): string {
   if (role === Role.FAMILY_MEMBER) return process.env.FAMILY_PORTAL_URL || siblingUrl('family') || 'http://localhost:5175';
   if (role === Role.EMPLOYEE) return process.env.CARER_APP_URL || siblingUrl('carer') || 'http://localhost:5174';
@@ -61,9 +83,18 @@ export async function login(req: Request, res: Response) {
   const valid = await bcrypt.compare(password, user.password);
   if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
 
-  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET!, {
-    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  } as jwt.SignOptions);
+  // No expiry unless one is configured. A seven-day token signed carers out
+  // every week, and a carer at a door at six in the morning being asked to log
+  // in again is a visit that does not happen on time.
+  //
+  // Safe because expiry was never what protected anything here: middleware/auth
+  // reloads the user on EVERY request and refuses an inactive one, so removing
+  // somebody's access still takes effect immediately. An expiring token only
+  // ever logged out the people who should be logged in.
+  const ttl = process.env.JWT_EXPIRES_IN;
+  const token = ttl
+    ? jwt.sign({ userId: user.id }, process.env.JWT_SECRET!, { expiresIn: ttl } as jwt.SignOptions)
+    : jwt.sign({ userId: user.id }, process.env.JWT_SECRET!);
 
   const { password: _, ...safeUser } = user;
   // What this company's carers may see. The one carer app now serves more
@@ -200,7 +231,7 @@ export async function adminResetPassword(req: AuthRequest, res: Response) {
   // Default: email a reset link. Await the send and surface a real failure so
   // the admin isn't told "sent" when delivery actually failed.
   const token = await createPasswordSetupToken(id);
-  const link = `${portalUrlForRole(user.role)}/set-password?token=${token}`;
+  const link = await setPasswordLink(user.role, user.companyId, token);
   const sent = await sendEmail(user.email, 'Reset your Caremid password', resetPasswordEmail(user.firstName, link));
   if (!sent) {
     return res.status(502).json({ error: 'Reset link could not be emailed — check the mail settings. You can set a password manually instead.' });
@@ -221,7 +252,7 @@ export async function forgotPassword(req: Request, res: Response) {
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
   if (user && user.active) {
     const token = await createPasswordSetupToken(user.id);
-    const link = `${portalUrlForRole(user.role)}/set-password?token=${token}`;
+    const link = await setPasswordLink(user.role, user.companyId, token);
     sendEmail(user.email, 'Reset your Caremid password', resetPasswordEmail(user.firstName, link));
   }
   res.json(generic);

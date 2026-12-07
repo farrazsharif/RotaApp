@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { clearOfflineCache } from '../lib/offlineCache';
+import { currentOrg, currentApiBase, setOrg } from '../lib/orgConfig';
 import type { ReactNode } from 'react';
 import { authApi } from '../api/auth';
 import type { User } from '../types';
@@ -36,6 +37,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('carer_token', token);
     localStorage.setItem('carer_user', JSON.stringify(u));
     applyFeatures(f);
+    // Settle which backend this phone belongs to, if it is not settled already.
+    // Without this a carer who signed in before the code screen existed counted
+    // as settled ONLY while their token lasted — so the day their session ended
+    // they were shown a company code screen instead of a login box, and quite
+    // reasonably reported that their password had stopped working.
+    if (!currentOrg()) {
+      void setOrg({ code: '', name: '', apiBase: currentApiBase() });
+    }
     setUser(u);
   }
 

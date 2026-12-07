@@ -46,10 +46,15 @@ export default function App() {
   }, []);
 
   if (settled === null) return null;
+  // An invite link has to work on a phone that has never been set up: the carer
+  // is being asked to set a password, has no code, and the person who could
+  // give them one is the person who sent the link. The code travels IN the link
+  // instead — see setPasswordLink on the server.
+  const invited = window.location.pathname.startsWith('/set-password');
   // A fresh install, or someone who has signed out and switched organisation.
   // An existing session never lands here: orgIsSettled() counts a stored token
   // as settled, so an app update cannot lock a working carer out.
-  if (!settled) return <CompanyCode onDone={() => setSettled(true)} />;
+  if (!settled && !invited) return <CompanyCode onDone={() => setSettled(true)} />;
 
   return (
     <AuthProvider>
