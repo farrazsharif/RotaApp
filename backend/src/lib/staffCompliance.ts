@@ -266,8 +266,16 @@ export function normaliseRequirements(arr: unknown[]): Requirement[] {
       const label = String(r.label || '').trim();
       if (!label) return null;
       // A 'document' requirement is meaningless without a category.
-      const category = r.category ? String(r.category).trim().slice(0, 60) : undefined;
-      if (type === 'document' && !category) return null;
+      const rawCategory = r.category ? String(r.category).trim().slice(0, 60) : undefined;
+      if (type === 'document' && !rawCategory) return null;
+      // ...and ONLY a 'document' requirement carries one: the editor shows that
+      // field for that type alone. A category left behind by a row that used to
+      // be a different type is invisible in the office and would still decide
+      // the check. That is how a Reference row ended up counting ID documents
+      // and reporting every local carer's second reference as missing, with
+      // nothing on screen to explain it. Dropped on read as well as save, so a
+      // value already stored stops counting without anyone re-saving.
+      const category = type === 'document' ? rawCategory : undefined;
       const minRaw = Number(r.minCount);
       const minCount = Number.isFinite(minRaw) && minRaw > 0 ? Math.min(20, Math.round(minRaw)) : undefined;
       const appliesTo = AppliesToValues.includes(r.appliesTo as AppliesTo) ? (r.appliesTo as AppliesTo) : 'ALL';
