@@ -1447,12 +1447,11 @@ model OrgSettings {
   timezone              String   @default("Europe/London")
   defaultHourlyRate     Float    @default(0)
   overtimeThreshold     Float    @default(40)
-  // The oldest carer-app version allowed to be used. Below this the app shows
-  // an update screen instead of the rota. Nullable means no minimum, which is
-  // what every company has until somebody sets one.
-  //
-  // Per COMPANY, not per deployment: one provider can require an update while
-  // another, mid-rota-migration, is left alone.
+  // UNUSED. The minimum carer-app version turned out to belong to the whole
+  // deployment rather than to one company - a release worth forcing is worth
+  // forcing on everybody - so it lives in MIN_CARER_APP_VERSION instead (see
+  // authController). Kept only because dropping a column is destructive and
+  // this one costs nothing.
   minCarerAppVersion    String?
   inviteExpiryDays      Int      @default(7)
   // When false, carers can't request or accept shift swaps/cover — used to

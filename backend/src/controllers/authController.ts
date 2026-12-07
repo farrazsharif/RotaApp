@@ -4,10 +4,10 @@ import jwt from 'jsonwebtoken';
 import { randomBytes } from 'crypto';
 import { prisma } from '../lib/prisma';
 import { featuresForCompany } from '../lib/features';
+import { loadOrgSettings } from './settingsController';
 import { AuthRequest } from '../middleware/auth';
 import { Role } from '../constants';
 import { sendEmail, resetPasswordEmail } from '../lib/email';
-import { loadOrgSettings } from './settingsController';
 import { capabilitiesFor } from '../middleware/permissions';
 import { staffInScope } from '../lib/scope';
 import { logAudit } from '../lib/audit';
@@ -54,19 +54,21 @@ export function portalUrlForRole(role: string): string {
 }
 
 /**
- * The oldest carer-app version this company allows, or null for no minimum.
+ * The oldest carer-app version this DEPLOYMENT allows, or null for no minimum.
  *
- * Never throws: a setting that cannot be read must not stop somebody logging
- * in, and "no minimum" is the safe answer — it lets the carer work.
+ * One value for everybody, not one per company: a release that is worth forcing
+ * is worth forcing on everyone, and a per-company version would have to be
+ * raised separately for each of them and would quietly go stale wherever it was
+ * missed. Solutions carers get their own deployment's value the same way.
+ *
+ * An env var rather than a setting, because it is raised once per release, by
+ * whoever does the release, at the moment they already have Render open.
+ *
+ * Unset means no minimum, which is the safe answer: it lets the carer work.
  */
-async function minAppVersion(): Promise<string | null> {
-  try {
-    const s = await loadOrgSettings();
-    const v = (s as { minCarerAppVersion?: string | null }).minCarerAppVersion;
-    return v && String(v).trim() ? String(v).trim() : null;
-  } catch {
-    return null;
-  }
+function minAppVersion(): string | null {
+  const v = process.env.MIN_CARER_APP_VERSION;
+  return v && v.trim() ? v.trim() : null;
 }
 
 export async function login(req: Request, res: Response) {
@@ -116,7 +118,7 @@ export async function login(req: Request, res: Response) {
   // What this company's carers may see. The one carer app now serves more
   // than one backend, so it has to be told what exists rather than assume.
   const features = await featuresForCompany(prisma, user.companyId);
-  res.json({ token, user: safeUser, features, minAppVersion: await minAppVersion() });
+  res.json({ token, user: safeUser, features, minAppVersion: minAppVersion() });
 }
 
 export async function getMe(req: AuthRequest, res: Response) {
@@ -148,7 +150,7 @@ export async function getMe(req: AuthRequest, res: Response) {
     features: await featuresForCompany(prisma, user.companyId),
     // The oldest carer-app version this company allows. Sent on every /me so a
     // minimum raised in the office reaches a running app without a sign-out.
-    minAppVersion: await minAppVersion(),
+    minAppVersion: minAppVersion(),
   });
 }
 

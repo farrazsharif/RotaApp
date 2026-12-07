@@ -69,8 +69,6 @@ export interface OrgSettings {
   timezone: string;
   defaultHourlyRate: number;
   overtimeThreshold: number;
-  /** Oldest carer-app version allowed; blank means no minimum. */
-  minCarerAppVersion?: string | null;
   inviteExpiryDays: number;
   handoversEnabled?: boolean; // false = carers can't swap/cover shifts (payroll freeze)
   defaultRole: Role;

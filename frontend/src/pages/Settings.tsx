@@ -1212,24 +1212,6 @@ function StaffDefaultsTab() {
           <p className="text-xs text-gray-400 mt-1">Hours above this count as overtime in reports.</p>
         </div>
         <div>
-          {/* Carers do not update apps on their own. This is how a fix that is
-              already in the store actually reaches the phone it was written
-              for. Blank means no minimum, which is where every company starts. */}
-          <label className="label">Minimum carer app version</label>
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder="e.g. 1.0.7 — leave blank for no minimum"
-            value={s.minCarerAppVersion ?? ''}
-            onChange={(e) => set({ minCarerAppVersion: e.target.value })}
-            className="input"
-          />
-          <p className="text-xs text-gray-400 mt-1">
-            Carers on an older version see an update screen instead of their rota. Anything they have
-            recorded is sent first, and it only appears when they open the app — never mid-visit.
-          </p>
-        </div>
-        <div>
           <label className="label">Invite Link Expiry (days)</label>
           <input type="number" step="1" value={s.inviteExpiryDays ?? 7} onChange={(e) => set({ inviteExpiryDays: Number(e.target.value) })} className="input" />
           <p className="text-xs text-gray-400 mt-1">How long a set-password link stays valid.</p>
