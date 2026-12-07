@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { clearOfflineCache } from '../lib/offlineCache';
 import { currentOrg, currentApiBase, setOrg } from '../lib/orgConfig';
+import { storeMinVersion } from '../lib/appVersion';
 import type { ReactNode } from 'react';
 import { authApi } from '../api/auth';
 import type { User } from '../types';
@@ -33,7 +34,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function login(email: string, password: string) {
-    const { token, user: u, features: f } = await authApi.login(email, password);
+    const { token, user: u, features: f, minAppVersion } = await authApi.login(email, password);
+    storeMinVersion(minAppVersion);
     localStorage.setItem('carer_token', token);
     localStorage.setItem('carer_user', JSON.stringify(u));
     applyFeatures(f);
@@ -52,7 +54,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // carer without making them sign out and in again.
   useEffect(() => {
     if (!localStorage.getItem('carer_token')) return;
-    authApi.me().then((me) => applyFeatures(me.features)).catch(() => {});
+    authApi.me()
+      .then((me) => { applyFeatures(me.features); storeMinVersion(me.minAppVersion); })
+      .catch(() => {});
   }, []);
 
   function logout() {

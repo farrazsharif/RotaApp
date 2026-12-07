@@ -908,6 +908,11 @@ export async function ensureServiceUserColumns(prisma: any): Promise<void> {
     `ALTER TABLE "Shift" ADD COLUMN IF NOT EXISTS "timeCritical" BOOLEAN`,
   );
 
+  // The oldest carer-app version allowed - see OrgSettings.minCarerAppVersion.
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "OrgSettings" ADD COLUMN IF NOT EXISTS "minCarerAppVersion" TEXT`,
+  );
+
   // Attended but not delivered - see Shift.frustrated.
   await prisma.$executeRawUnsafe(
     `ALTER TABLE "Shift" ADD COLUMN IF NOT EXISTS "frustrated" BOOLEAN NOT NULL DEFAULT false`,

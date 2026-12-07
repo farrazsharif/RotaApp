@@ -53,6 +53,22 @@ export function portalUrlForRole(role: string): string {
   return process.env.CLIENT_URL || 'http://localhost:5173';
 }
 
+/**
+ * The oldest carer-app version this company allows, or null for no minimum.
+ *
+ * Never throws: a setting that cannot be read must not stop somebody logging
+ * in, and "no minimum" is the safe answer — it lets the carer work.
+ */
+async function minAppVersion(): Promise<string | null> {
+  try {
+    const s = await loadOrgSettings();
+    const v = (s as { minCarerAppVersion?: string | null }).minCarerAppVersion;
+    return v && String(v).trim() ? String(v).trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function login(req: Request, res: Response) {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
@@ -100,7 +116,7 @@ export async function login(req: Request, res: Response) {
   // What this company's carers may see. The one carer app now serves more
   // than one backend, so it has to be told what exists rather than assume.
   const features = await featuresForCompany(prisma, user.companyId);
-  res.json({ token, user: safeUser, features });
+  res.json({ token, user: safeUser, features, minAppVersion: await minAppVersion() });
 }
 
 export async function getMe(req: AuthRequest, res: Response) {
@@ -130,6 +146,9 @@ export async function getMe(req: AuthRequest, res: Response) {
     // Sent here as well as on login so an app that has been open for days
     // still learns about a flag that changed, without a sign-out.
     features: await featuresForCompany(prisma, user.companyId),
+    // The oldest carer-app version this company allows. Sent on every /me so a
+    // minimum raised in the office reaches a running app without a sign-out.
+    minAppVersion: await minAppVersion(),
   });
 }
 

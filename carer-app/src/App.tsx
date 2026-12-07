@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { hydrateOrg, orgIsSettled } from './lib/orgConfig';
+import { compareVersions, loadMinVersion, nativeVersion } from './lib/appVersion';
+import UpdateRequired from './components/UpdateRequired';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import LiveSync from './components/LiveSync';
@@ -40,12 +42,29 @@ export default function App() {
   // Preferences and only answers asynchronously, and flashing the code screen
   // at a carer who is already set up would be worse than a blank moment.
   const [settled, setSettled] = useState<boolean | null>(null);
+  // Checked ONCE, here, at launch. Deliberately not on resume: a carer part-way
+  // through recording a visit must never be thrown out of it by an update
+  // notice. If they are too old, they find out when they next open the app.
+  const [tooOld, setTooOld] = useState<{ version: string; required: string } | null>(null);
 
   useEffect(() => {
     hydrateOrg().finally(() => setSettled(orgIsSettled()));
+    void (async () => {
+      const required = loadMinVersion();
+      if (!required) return;
+      const version = await nativeVersion();
+      // Web, or a version we could not read: never block. "Unknown" must not
+      // be treated as "too old" — the cost of a wrong block is a carer locked
+      // out of a visit, and the cost of a wrong pass is one stale app.
+      if (!version) return;
+      if (compareVersions(version, required) < 0) setTooOld({ version, required });
+    })();
   }, []);
 
   if (settled === null) return null;
+  // Before everything else, including the code screen: there is no point
+  // setting up an app that is about to be replaced.
+  if (tooOld) return <UpdateRequired version={tooOld.version} required={tooOld.required} />;
   // An invite link has to work on a phone that has never been set up: the carer
   // is being asked to set a password, has no code, and the person who could
   // give them one is the person who sent the link. The code travels IN the link

@@ -4,8 +4,8 @@ import type { Features } from '../lib/features';
 
 export const authApi = {
   login: (email: string, password: string) =>
-    api.post<{ token: string; user: User; features?: Features }>('/auth/login', { email, password }).then((r) => r.data),
-  me: () => api.get<User & { features?: Features }>('/auth/me').then((r) => r.data),
+    api.post<{ token: string; user: User; features?: Features; minAppVersion?: string | null }>('/auth/login', { email, password }).then((r) => r.data),
+  me: () => api.get<User & { features?: Features; minAppVersion?: string | null }>('/auth/me').then((r) => r.data),
   checkSetPasswordToken: (token: string) =>
     api.get<{ valid: boolean }>(`/auth/set-password/${token}`).then((r) => r.data),
   setPassword: (data: { token: string; password: string }) =>
