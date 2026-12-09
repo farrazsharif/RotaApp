@@ -24,10 +24,21 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// Endpoints where a 401 is an ANSWER rather than an expired session: it means
+// the details typed in were wrong. Treating those like a dead token reloaded
+// the page before the form could render "Login failed", so a mistyped password
+// looked like an app that silently refused to let anyone in — and a carer with
+// no error to read reasonably concluded their password had stopped working.
+const CREDENTIAL_CHECKS = ['/auth/login', '/auth/forgot-password', '/auth/set-password'];
+
+function isCredentialCheck(url?: string): boolean {
+  return !!url && CREDENTIAL_CHECKS.some((path) => url.includes(path));
+}
+
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    if (err.response?.status === 401 && !isCredentialCheck(err.config?.url)) {
       localStorage.removeItem('carer_token');
       localStorage.removeItem('carer_user');
       clearOfflineCache();

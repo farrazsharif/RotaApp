@@ -2,10 +2,21 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { authApi } from '../api/auth';
+import { clearOrg, currentOrg } from '../lib/orgConfig';
+import { usePendingCount } from '../lib/useOffline';
 
 export default function Login() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  // The way back to the company code screen.
+  //
+  // Signing out deliberately keeps the backend this phone was told to use, so
+  // an existing carer never gets asked for a code they do not have. But Profile
+  // — the only other place that can change it — sits behind the login, which
+  // left a signed-out phone pointed at a company the person cannot sign in to
+  // and no way out of it except deleting and reinstalling the app.
+  const org = currentOrg();
+  const pending = usePendingCount();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -45,6 +56,20 @@ export default function Login() {
     } finally {
       setLoading(false);
     }
+  }
+
+  // Queued work is NOT deleted by this — it stays on the phone and goes through
+  // when this company is next signed into. Say so plainly, because a carer who
+  // thinks switching throws away their morning will not switch.
+  async function handleSwitchOrg() {
+    const where = org?.name ? `away from ${org.name}` : 'to a different company';
+    const warning = pending > 0
+      ? `\n\nYou have ${pending} saved ${pending === 1 ? 'entry' : 'entries'} waiting to send. `
+        + 'They stay on this phone, but they cannot go through until you sign back in here.'
+      : '';
+    if (!confirm(`Switch ${where}? You will need your six-digit company code.${warning}`)) return;
+    await clearOrg();
+    window.location.reload();
   }
 
   async function handleForgot(e: React.FormEvent) {
@@ -152,6 +177,14 @@ export default function Login() {
             </button>
           </form>
         )}
+        <button
+          type="button"
+          onClick={handleSwitchOrg}
+          className="w-full text-blue-100 text-sm mt-4 underline"
+        >
+          {org?.name ? `Not ${org.name}? Use a different company code` : 'Use a different company code'}
+        </button>
+
         <p className="text-center text-blue-100 text-sm mt-4">
           For carers and staff doing visits.{' '}
           <a href={window.location.hostname.endsWith('caremid.co.uk') ? 'https://portal.caremid.co.uk' : 'http://localhost:5173'}
