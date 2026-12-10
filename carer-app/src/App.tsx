@@ -29,6 +29,20 @@ function GatedPlacement() {
   return <LiveInPlacement />;
 }
 
+// The login screen is a dead end for somebody already signed in: it has no
+// bottom nav, so there is no way off it but signing in again. Nothing used to
+// reach it, but the iOS back-swipe walks the history and Today's previous
+// entry is /login — so one swipe on the first tab stranded a carer there.
+//
+// The ?sso= handoff is the exception: that param carries a DIFFERENT session
+// for Login to adopt, so it must be allowed through even when one is open.
+function LoginRoute() {
+  const { user } = useAuth();
+  const hasSso = new URLSearchParams(window.location.search).has('sso');
+  if (user && !hasSso) return <Navigate to="/" replace />;
+  return <Login />;
+}
+
 function PushRegistration() {
   const { user } = useAuth();
   usePushSubscription(!!user);
@@ -83,7 +97,7 @@ export default function App() {
         <ClockNotificationTaps />
         <AndroidBackButton />
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/login" element={<LoginRoute />} />
           <Route path="/set-password" element={<SetPassword />} />
           <Route path="/" element={<ProtectedRoute><Today /></ProtectedRoute>} />
           <Route path="/rota" element={<ProtectedRoute><Rota /></ProtectedRoute>} />
