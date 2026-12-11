@@ -208,7 +208,14 @@ export default function ServiceUserDetail() {
   const { data: likesDislikes } = useQuery({ queryKey: ['likes-dislikes', id], queryFn: () => likesDislikesApi.get(id), enabled: !!id });
   const { data: servicePlan } = useQuery({ queryKey: ['service-plan', id], queryFn: () => servicePlansApi.get(id), enabled: !!id });
   const { data: riskAssessments = [] } = useQuery({ queryKey: ['risk-assessments', id], queryFn: () => riskAssessmentsApi.list(id), enabled: !!id });
-  const { data: supportLogEntries = [] } = useQuery({ queryKey: ['support-log-su', id], queryFn: () => supportLogApi.list(id), enabled: !!id && su?.careType === 'SUPPORTED_LIVING' });
+  // Supported living is TWO things, and only one of them is the careType
+  // field. A person living in a supported living scheme is supported living
+  // whatever their record says — Asif Khan sits in the M8 5RU scheme with no
+  // careType set, and the office could not see a single one of his support
+  // log entries because this asked only the field. The carer app has always
+  // derived it from the site as well; the office now matches.
+  const isSupportedLiving = su?.careType === 'SUPPORTED_LIVING' || !!su?.site?.supportedLiving;
+  const { data: supportLogEntries = [] } = useQuery({ queryKey: ['support-log-su', id], queryFn: () => supportLogApi.list(id), enabled: !!id && isSupportedLiving });
   const { data: meds = [] } = useQuery({ queryKey: ['medications', id], queryFn: () => medicationsApi.list(id), enabled: !!id });
   const { data: logs = [] } = useQuery({ queryKey: ['call-logs', id], queryFn: () => callLogsApi.list(id), enabled: !!id });
   const { data: respitePeriods = [] } = useQuery({ queryKey: ['respite', id], queryFn: () => respiteApi.list(id), enabled: !!id });
@@ -802,7 +809,7 @@ export default function ServiceUserDetail() {
 
   // Supported Living — housing provider, support plan & support log
   const renderSupportedLiving = () => (
-    su.careType === 'SUPPORTED_LIVING' ? (
+    isSupportedLiving ? (
       <>
         <Section title="Housing Provider (Supported Living)">
           {su.site?.housingProvider || su.site?.housingOfficerName || su.site?.housingOfficerPhone || su.site?.housingOfficerEmail ? (
