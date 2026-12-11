@@ -541,7 +541,21 @@ export default function CallDetail() {
   const { data: supportLog = [] } = useQuery({
     queryKey: ['support-log', shift?.id],
     queryFn: () => supportLogApi.list(shift!.id),
-    enabled: features.supportLog && isSLClient && !!shift?.id,
+    // Gated on isSLClient ALONE, to match the section that renders below.
+    //
+    // features.supportLog used to be in here, and it is false for every
+    // company on earth: the backend derives it by counting SupportLogEntry
+    // rows WHERE companyId = this company, but SupportLogEntry is not a tenant
+    // model, so every row is written with companyId null and the count is
+    // always zero. The flag is also derived once and then frozen, so it could
+    // never recover.
+    //
+    // The section itself never checked the flag, so carers got the "+ Add log
+    // entry" button, the POST succeeded, and this query stayed disabled — the
+    // entry went into the database and nothing on the screen ever showed it.
+    // That is the "my logs disappear and are not shown anywhere" report, and
+    // it happened on the web too, on a perfect connection.
+    enabled: isSLClient && !!shift?.id,
     refetchInterval: () => (clockStatus?.clockedIn ? 20000 : false),
   });
   const addEntryMut = useMutation({
