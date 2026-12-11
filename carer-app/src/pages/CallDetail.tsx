@@ -1478,21 +1478,7 @@ export default function CallDetail() {
                   ))}
                 </select>
                 <label className="block text-sm text-gray-600 mb-1">Reason (optional)</label>
-                {pendingWork.supportEntries.length > 0 && (
-              <div className="space-y-2 mb-3">
-                {pendingWork.supportEntries.map((p) => (
-                  <div key={p.id} className="rounded-lg border border-amber-200 bg-amber-50 p-2.5">
-                    <div className="flex items-center justify-between text-xs mb-0.5">
-                      <span className="font-medium text-amber-800">Waiting to sync</span>
-                      <span className="text-amber-700">{formatTime12h(new Date(p.at).toTimeString().slice(0, 5))}</span>
-                    </div>
-                    <p className="text-sm text-gray-800 whitespace-pre-wrap">{p.body}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <textarea
+                <textarea
                   value={handoverReason}
                   onChange={(e) => setHandoverReason(e.target.value)}
                   placeholder="e.g. off sick"
@@ -1815,6 +1801,27 @@ export default function CallDetail() {
               </div>
             )}
 
+            {/* Entries still on the phone. Without these the carer writes a
+                note, the box clears, nothing appears, and the work looks
+                deleted — which is what it looked like to them, and why one
+                carer reinstalled the app and destroyed the queue with it. */}
+            {pendingWork.supportEntries.length > 0 && (
+              <div className="space-y-2 mb-3">
+                {pendingWork.supportEntries.map((p) => (
+                  <div key={p.id} className="rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+                    <div className="flex items-center justify-between text-xs mb-0.5">
+                      <span className="font-medium text-amber-800">Saved on this phone · waiting for signal</span>
+                      <span className="text-amber-700">{formatTime12h(new Date(p.at).toTimeString().slice(0, 5))}</span>
+                    </div>
+                    <p className="text-sm text-gray-800 whitespace-pre-wrap">{p.body}</p>
+                  </div>
+                ))}
+                <p className="text-xs text-amber-700">
+                  These will send on their own. Don't delete the app — that would lose them.
+                </p>
+              </div>
+            )}
+
             <textarea
               value={entryText}
               onChange={(e) => setEntryText(e.target.value)}
@@ -1856,6 +1863,19 @@ export default function CallDetail() {
           </h2>
           {isSharedCall && (
             <p className="text-xs text-gray-400 mb-2">This call has {carerCount} carers — one note is shared, and everyone signs it.</p>
+          )}
+
+          {/* A note that could not be sent is held on the phone, and until it
+              goes the write form comes back empty — which reads as "my note
+              was thrown away". Say where it actually is. */}
+          {pendingWork.hasLog && !sharedLog && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 mb-3">
+              <p className="text-sm font-semibold text-amber-900">Your note is saved on this phone</p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                There was no signal when you wrote it. It sends on its own once you have one — don't write it
+                again, and don't delete the app, which would lose it.
+              </p>
+            </div>
           )}
 
           {(!sharedLog && !done) || editingLog || addingNote ? (
