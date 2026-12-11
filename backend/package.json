@@ -19,7 +19,9 @@
     "dedupe:apply": "ts-node --transpile-only scripts/clearDuplicateClockRecords.ts --apply",
     "lint": "eslint .",
     "format": "prettier --write \"src/**/*.ts\"",
-    "format:check": "prettier --check \"src/**/*.ts\""
+    "format:check": "prettier --check \"src/**/*.ts\"",
+    "backfill:scope": "ts-node --transpile-only scripts/backfillTenantScope.ts",
+    "backfill:scope:apply": "ts-node --transpile-only scripts/backfillTenantScope.ts --apply"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
