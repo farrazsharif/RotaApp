@@ -850,6 +850,16 @@ export default function ServiceUserDetail() {
           })()}
         </Section>
 
+      </>
+    ) : null
+  );
+
+  // The running support log — its own rail row rather than the bottom of Care
+  // Plans. It is the day-to-day record of what was actually done, read far
+  // more often than the plan it sits under, and it grows all shift.
+  const renderSupportLog = () => (
+    isSupportedLiving ? (
+      <>
         <Section title="Support Log">
           {supportLogEntries.length === 0 ? (
             <p className="text-sm text-gray-400">No support-log entries yet. Support workers add time-stamped entries through their shift.</p>
@@ -1111,6 +1121,9 @@ export default function ServiceUserDetail() {
     { key: 'overview', label: 'Overview' },
     { key: 'tasks', label: 'Tasks' },
     { key: 'care', label: 'Care Plans' },
+    // Supported living only — a client with no scheme and no supported-living
+    // care type has no support log to show.
+    ...(isSupportedLiving ? [{ key: 'support-log', label: 'Support Log' }] : []),
     // Each document gets its own row rather than being one card among nine on
     // a single long page. Opening one shows the current record AND every dated
     // version before it, each viewable and printable - which is the thing
@@ -1144,6 +1157,8 @@ export default function ServiceUserDetail() {
         // The care plan itself and the Supported Living plan. The six documents
         // that used to pile up underneath it have their own rail rows now.
         return <>{renderCarePlan()}{renderSupportedLiving()}</>;
+      case 'support-log':
+        return renderSupportLog();
       case 'doc-service-plan':
         return (
           <>
@@ -1378,6 +1393,7 @@ export default function ServiceUserDetail() {
           {renderLikesDislikes()}
           {renderServicePlan()}
           {renderSupportedLiving()}
+          {renderSupportLog()}
           {renderOnePageProfile()}
           {renderContractOfCare()}
           <MentalCapacitySection serviceUserId={su.id} canEdit={canEditDocs} />
