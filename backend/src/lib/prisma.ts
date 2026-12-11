@@ -13,6 +13,15 @@ const TENANT_MODELS = new Set([
   'Invoice', 'Payment', 'InvoiceLine', 'SpotCheck', 'OfficeNote', 'ShiftHandover', 'Announcement', 'Run',
   'ServicePlanTemplate', 'ServicePlanVersion', 'CarePlanVersion', 'LikesDislikesVersion', 'ServiceUserNote', 'RiskAssessment', 'RiskAssessmentVersion',
   'FinancialTransaction', 'Incident', 'ShiftResidentSlot', 'SafeguardingConcern', 'Complaint', 'CapacityAssessment', 'LegalAuthority', 'CareChartEntry', 'Policy', 'PolicyAcknowledgement', 'Audit', 'ImprovementAction', 'StatementReview',
+  // Added late. These five carried `companyId` in the schema from the start
+  // but were never listed here, so the column was never stamped and never
+  // filtered on: one company's user could read another's support log or
+  // supervision given an id, and counting rows by companyId always returned
+  // zero — which is what left carers' support log entries invisible for
+  // months (see Change 234). Their 1,994 existing rows were backfilled by
+  // scripts/backfillTenantScope.ts before this line was added; adding it
+  // first would have hidden every one of them from the office.
+  'SupportLogEntry', 'RespitePeriod', 'Placement', 'LiveInDailyLog', 'Supervision',
 ]);
 
 // Operations whose `where` (including unique-where in Prisma 5) we filter by
