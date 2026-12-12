@@ -1205,6 +1205,12 @@ export default function CallDetail() {
               🔑 Key safe <span className="font-semibold tracking-wide">{su.keySafe}</span>
             </p>
           )}
+          {/* Which one of them, or where it is hidden. Useless on the client
+              page a tap away when the carer is stood at the door in the dark
+              looking for it. */}
+          {su?.keySafeNotes && (
+            <p className="text-sm text-gray-600 mt-0.5 pl-5">{su.keySafeNotes}</p>
+          )}
           {su && (
             <div className="mt-3 -mb-0.5 flex gap-1.5 overflow-x-auto pb-0.5">
               {CLIENT_TABS.map((t) => (

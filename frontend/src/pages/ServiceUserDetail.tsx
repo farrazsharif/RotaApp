@@ -400,6 +400,7 @@ export default function ServiceUserDetail() {
           <Field label="Phone" value={su.phone} />
           <Field label="Email" value={su.email} />
           <Field label="Key Safe" value={su.keySafe} />
+          <Field label="Key safe notes" value={su.keySafeNotes} />
           <Field label="Meds Safe Code" value={su.medsSafeCode} />
         </div>
         {su.postcode && (

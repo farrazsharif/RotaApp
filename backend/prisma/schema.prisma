@@ -262,6 +262,8 @@ model ServiceUser {
   address                  String?
   postcode                 String?
   keySafe                  String?
+  /// Which key safe, where it is, anything a carer needs to find and open it.
+  keySafeNotes             String?
   medsSafeCode             String?
   phone                    String?
   email                    String?

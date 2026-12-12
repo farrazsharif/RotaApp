@@ -96,7 +96,7 @@ function ageFromDob(dob?: string): number | null {
 const emptyForm: FormState = {
   firstName: '', lastName: '', title: '', preferredName: '', gender: '', ethnicOrigin: '', dateOfBirth: '', serviceStartDate: '', careType: 'DOMICILIARY',
   housingProvider: '', housingScheme: '', housingOfficerName: '', housingOfficerPhone: '', housingOfficerEmail: '', tenancyStartDate: '', tenancyRef: '',
-  photo: '', siteId: '', nhsNumber: '', packageId: '', address: '', postcode: '', keySafe: '', medsSafeCode: '',
+  photo: '', siteId: '', nhsNumber: '', packageId: '', address: '', postcode: '', keySafe: '', keySafeNotes: '', medsSafeCode: '',
   phone: '', email: '', emergencyContactName: '', emergencyContactPhone: '', emergencyContactMobile: '', emergencyContactAddress: '', emergencyContactRelation: '', emergencyContactEmail: '',
   nextOfKinName: '', nextOfKinPhone: '', nextOfKinMobile: '', nextOfKinAddress: '', nextOfKinRelation: '', nextOfKinEmail: '',
   gpName: '', gpPractice: '', gpPhone: '', gpAddress: '',
@@ -151,7 +151,7 @@ export default function ServiceUserForm() {
       tenancyRef: su.tenancyRef || '',
       photo: su.photo || '',
       siteId: su.siteId || '',
-      nhsNumber: su.nhsNumber || '', packageId: su.packageId || '', address: su.address || '', postcode: su.postcode || '', keySafe: su.keySafe || '', medsSafeCode: su.medsSafeCode || '',
+      nhsNumber: su.nhsNumber || '', packageId: su.packageId || '', address: su.address || '', postcode: su.postcode || '', keySafe: su.keySafe || '', keySafeNotes: su.keySafeNotes || '', medsSafeCode: su.medsSafeCode || '',
       phone: su.phone || '', email: su.email || '',
       emergencyContactName: su.emergencyContactName || '', emergencyContactPhone: su.emergencyContactPhone || '',
       emergencyContactMobile: su.emergencyContactMobile || '', emergencyContactAddress: su.emergencyContactAddress || '',
@@ -392,6 +392,11 @@ export default function ServiceUserForm() {
               <label className="label">Meds Safe Code</label>
               <input value={form.medsSafeCode || ''} onChange={(e) => setForm({ ...form, medsSafeCode: e.target.value })} className="input" placeholder="Medication safe code" />
             </div>
+          </div>
+          <div>
+            <label className="label">Key safe notes</label>
+            <input value={form.keySafeNotes || ''} onChange={(e) => setForm({ ...form, keySafeNotes: e.target.value })} className="input" placeholder="e.g. two key safes — use the left one by the drainpipe" />
+            <p className="text-xs text-gray-400 mt-0.5">Shown to the carer on the visit screen, under the code.</p>
           </div>
         </div>
       </Section>

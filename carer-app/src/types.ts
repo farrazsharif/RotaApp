@@ -24,6 +24,7 @@ export interface ServiceUserBrief {
   // carer at the door is looking at CallDetail, and hunting for the code
   // elsewhere is a carer arriving late to somebody waiting.
   keySafe?: string | null;
+  keySafeNotes?: string | null;
   // Their visits must happen close to the booked time. A visit can override
   // it, so always read shift.timeCritical ?? this, never this on its own.
   timeCritical?: boolean;
@@ -54,6 +55,7 @@ export interface ServiceUser {
   preferredName?: string | null;
   // Property entry — carers need these to get in and to reach the meds.
   keySafe?: string | null;
+  keySafeNotes?: string | null;
   // Their visits must happen close to the booked time. A visit can override
   // it, so always read shift.timeCritical ?? this, never this on its own.
   timeCritical?: boolean;
