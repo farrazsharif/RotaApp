@@ -77,11 +77,33 @@ const queryClient = new QueryClient({
       // before the app can use them offline.
       gcTime: CACHE_MAX_AGE,
     },
+    // The single most important line in this file.
+    //
+    // React Query v5 defaults mutations to networkMode 'online', which PAUSES
+    // a mutation while navigator.onLine is false — the mutation function is
+    // never called. Everything a carer records offline goes through
+    // sendOrQueue inside a mutation function, so that default meant the
+    // offline outbox could not be reached at all when the phone was actually
+    // offline: the button sat on "Saving…" for ever, nothing was queued, no
+    // error was shown, and because a call log is required before clocking out
+    // the carer was stuck on the visit.
+    //
+    // It only ever queued on PATCHY signal, where navigator.onLine is true,
+    // the request runs and fails, and sendOrQueue catches it — which is why
+    // "saved entry couldn't be sent" banners existed and hid how bad this was.
+    //
+    // 'always' hands the mutation function the job in both cases, which is
+    // what sendOrQueue was written to do: it checks navigator.onLine itself
+    // and queues without touching the network.
+    mutations: { networkMode: 'always' },
   },
 })
 
-// Replay anything recorded offline as soon as we have a connection.
-startOutbox()
+// Replay anything recorded offline as soon as we have a connection, and
+// refetch once something has actually gone: the item leaves the queued view
+// the moment it syncs, and the screen is still showing a server response from
+// before it landed, so without this the entry blinks out again.
+startOutbox(() => { void queryClient.invalidateQueries() })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

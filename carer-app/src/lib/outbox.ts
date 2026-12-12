@@ -195,6 +195,12 @@ let flushing = false;
 // Replay the queue in order. Stops at the first network/server problem so the
 // order is preserved and nothing is lost; a permanently-rejected item is dropped
 // (with a note for the carer) so it can't block everything behind it forever.
+// Told when a flush actually sent something, so the screens can refetch.
+// Deliberately a callback rather than an import of the query client: the
+// outbox has no business knowing what a React Query cache is, and wiring it
+// the other way round makes this file impossible to test on its own.
+let onSynced: (() => void) | null = null;
+
 export async function flushOutbox(): Promise<void> {
   if (flushing || !idbAvailable()) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -202,9 +208,11 @@ export async function flushOutbox(): Promise<void> {
   flushing = true;
   try {
     const items = (await idbAll<OutboxItem>()).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    let sent = 0;
     for (const item of items) {
       try {
         await send(item);
+        sent += 1;
         if (item.seq !== undefined) await idbDelete(item.seq);
       } catch (e) {
         const err = e as { response?: { status?: number; data?: { error?: string } } };
@@ -222,6 +230,11 @@ export async function flushOutbox(): Promise<void> {
         break; // offline again / server down — retry the rest later
       }
     }
+    // An item that has gone is no longer in the queued view, and the server
+    // view on screen was fetched before it landed. Without a refetch here the
+    // entry simply disappears a few seconds after the carer wrote it — the
+    // same "my note was deleted" they reported, arriving later.
+    if (sent > 0) onSynced?.();
   } finally {
     flushing = false;
     await refresh();
@@ -232,9 +245,10 @@ let started = false;
 
 // Wire up replay: on startup, whenever the device comes back online, and on a
 // slow timer as a backstop (the 'online' event can be unreliable on mobile).
-export function startOutbox(): void {
+export function startOutbox(synced?: () => void): void {
   if (started || !idbAvailable()) return;
   started = true;
+  onSynced = synced ?? null;
   void refresh().then(() => flushOutbox());
   window.addEventListener('online', () => { void flushOutbox(); });
   document.addEventListener('visibilitychange', () => {
