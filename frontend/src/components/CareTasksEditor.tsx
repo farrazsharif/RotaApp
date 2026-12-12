@@ -1,8 +1,10 @@
-import type { CareTask } from '../lib/careTasks';
+import { taskVisits, type CareTask } from '../lib/careTasks';
 
 // Inline editor for a client's per-visit care tasks. Each task has a name, an
-// optional description, and an "On visit" assignment (a specific call, or every
-// visit). Pure presentation + local-list editing — the parent owns the list and
+// optional description, and the calls it belongs to — any number of them, or
+// none at all, which means every visit. A dropdown could only ever say "one
+// call" or "all calls", and meal preparation belongs on breakfast, lunch and
+// tea but not the bed call. Pure presentation + local-list editing — the parent owns the list and
 // persists it via the normal service-user update.
 export default function CareTasksEditor({ tasks, onChange, visitChoices }: {
   tasks: CareTask[];
@@ -14,7 +16,19 @@ export default function CareTasksEditor({ tasks, onChange, visitChoices }: {
   const update = (i: number, patch: Partial<CareTask>) =>
     onChange(tasks.map((t, idx) => (idx === i ? { ...t, ...patch } : t)));
   const remove = (i: number) => onChange(tasks.filter((_, idx) => idx !== i));
-  const add = () => onChange([...tasks, { name: '', description: '', visit: '' }]);
+  const add = () => onChange([...tasks, { name: '', description: '', visits: [] }]);
+
+  // Writing a task's calls keeps `visit` equal to the first of them, so a carer
+  // app that only knows the old field still shows the task on one sensible call
+  // instead of on every single one.
+  const setVisits = (i: number, visits: string[]) =>
+    update(i, visits.length ? { visits, visit: visits[0] } : { visits: [], visit: '' });
+
+  const toggleVisit = (i: number, name: string) => {
+    const current = taskVisits(tasks[i]);
+    const has = current.some((v) => v.toLowerCase() === name.toLowerCase());
+    setVisits(i, has ? current.filter((v) => v.toLowerCase() !== name.toLowerCase()) : [...current, name]);
+  };
 
   return (
     <div className="space-y-2">
@@ -24,9 +38,9 @@ export default function CareTasksEditor({ tasks, onChange, visitChoices }: {
         tasks.map((t, i) => {
           // Keep an existing assignment selectable even if it isn't one of the
           // current choices (e.g. the client's calls changed since it was set).
-          const choices = t.visit && !visitChoices.some((c) => c.toLowerCase() === t.visit!.toLowerCase())
-            ? [t.visit, ...visitChoices]
-            : visitChoices;
+          const chosen = taskVisits(t);
+          const extra = chosen.filter((v) => !visitChoices.some((c) => c.toLowerCase() === v.toLowerCase()));
+          const choices = [...extra, ...visitChoices];
           return (
             <div key={i} className="border border-gray-100 rounded-lg p-2 bg-gray-50/50 space-y-2">
               <div className="flex items-center gap-2">
@@ -37,16 +51,37 @@ export default function CareTasksEditor({ tasks, onChange, visitChoices }: {
                   placeholder="Task name — e.g. Give shower"
                   className="input flex-1"
                 />
-                <select
-                  value={t.visit || ''}
-                  onChange={(e) => update(i, { visit: e.target.value })}
-                  className="input w-44"
-                  title="Which call this task belongs to"
-                >
-                  <option value="">All visits</option>
-                  {choices.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
                 <button type="button" onClick={() => remove(i)} className="text-red-600 hover:text-red-700 text-lg px-1" title="Remove task">×</button>
+              </div>
+              <div className="ml-7 max-w-[calc(100%-1.75rem)]">
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setVisits(i, [])}
+                    className={`text-xs px-2.5 py-1 rounded-full font-medium border ${chosen.length === 0 ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-white text-gray-600 border-gray-200'}`}
+                    title="On every call"
+                  >
+                    {chosen.length === 0 ? '✓ ' : ''}All visits
+                  </button>
+                  {choices.map((c) => {
+                    const on = chosen.some((v) => v.toLowerCase() === c.toLowerCase());
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => toggleVisit(i, c)}
+                        className={`text-xs px-2.5 py-1 rounded-full font-medium border ${on ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-white text-gray-600 border-gray-200'}`}
+                      >
+                        {on ? '✓ ' : ''}{c}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  {chosen.length === 0
+                    ? 'On every visit. Tap calls to limit it to those.'
+                    : `On ${chosen.length} call${chosen.length === 1 ? '' : 's'}.`}
+                </p>
               </div>
               <textarea
                 value={t.description || ''}

@@ -191,11 +191,23 @@ function buildData(body: Record<string, unknown>) {
           .map((t: Record<string, unknown>) => {
             const name = typeof t?.name === 'string' ? t.name.trim() : '';
             const description = typeof t?.description === 'string' ? t.description.trim() : '';
-            const visit = typeof t?.visit === 'string' ? t.visit.trim() : '';
             const phrase = typeof t?.phrase === 'string' ? t.phrase.trim() : '';
-            const o: { name: string; description?: string; visit?: string; phrase?: string } = { name };
+            // A task can belong to several calls - meal prep on breakfast,
+            // lunch and tea but not the bed call. An empty list still means
+            // every visit, as a single empty `visit` always did, so nothing
+            // stored before this existed needs migrating. When both shapes
+            // arrive the list wins.
+            const many = Array.isArray(t?.visits)
+              ? (t.visits as unknown[]).map((v) => String(v ?? '').trim()).filter(Boolean)
+              : [];
+            const one = typeof t?.visit === 'string' ? t.visit.trim() : '';
+            const visits = many.length ? [...new Set(many)] : (one ? [one] : []);
+            const o: { name: string; description?: string; visit?: string; visits?: string[]; phrase?: string } = { name };
             if (description) o.description = description;
-            if (visit) o.visit = visit;
+            // `visit` stays equal to the first entry so a carer app that only
+            // knows the old field puts the task on one sensible call rather
+            // than on every call, which is what an empty field would mean.
+            if (visits.length) { o.visits = visits; o.visit = visits[0]; }
             if (phrase) o.phrase = phrase;
             return o;
           })

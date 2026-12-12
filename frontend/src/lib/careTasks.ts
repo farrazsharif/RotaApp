@@ -11,13 +11,39 @@
 export interface CareTask {
   name: string;
   description?: string;
-  // The call/visit name this task belongs to (matches Shift.visitName, e.g.
-  // "Morning Call"). Empty/absent = the task applies to EVERY visit.
+  // LEGACY single call. Still written, always kept equal to visits[0], so a
+  // carer app build that only knows this field puts the task on a sensible
+  // call instead of on every one of them. Leaving it empty would be worse
+  // than the behaviour it replaces.
   visit?: string;
+  // The calls this task belongs to (each matching Shift.visitName, e.g.
+  // "Morning Call"). Meal preparation belongs on breakfast, lunch and tea but
+  // not the bed call; medication stays on the call it is due.
+  // Empty/absent = EVERY visit, exactly as an empty `visit` always meant, so
+  // nothing stored before this existed needs migrating.
+  visits?: string[];
   // Optional "log wording": the exact sentence that goes in the visit note when
   // the carer marks this task done (e.g. "Assisted with a shower"). Blank = the
   // note falls back to a grouped "Completed this visit: <task name>" sentence.
   phrase?: string;
+}
+
+// Read whichever shape a stored row is in. A record written before tasks could
+// span several calls carries only `visit`; one written since carries `visits`
+// and a `visit` kept equal to its first entry. When both are present the list
+// wins, so a half-migrated record behaves.
+function readVisits(t: { visit?: unknown; visits?: unknown }): string[] {
+  const many = Array.isArray(t?.visits)
+    ? (t.visits as unknown[]).map((v) => String(v ?? '').trim()).filter(Boolean)
+    : [];
+  if (many.length) return [...new Set(many)];
+  const one = String(t?.visit ?? '').trim();
+  return one ? [one] : [];
+}
+
+/** The calls a task belongs to. Empty means every visit. */
+export function taskVisits(t: CareTask): string[] {
+  return readVisits(t);
 }
 
 // Parse the stored JSON into a clean list. Tolerant of older {name, description}
@@ -32,7 +58,8 @@ export function parseCareTasks(raw?: string | null): CareTask[] {
       .map((t) => {
         const o: CareTask = { name: String(t.name).trim() };
         if (t.description && String(t.description).trim()) o.description = String(t.description).trim();
-        if (t.visit && String(t.visit).trim()) o.visit = String(t.visit).trim();
+        const visits = readVisits(t);
+        if (visits.length) { o.visits = visits; o.visit = visits[0]; }
         if (t.phrase && String(t.phrase).trim()) o.phrase = String(t.phrase).trim();
         return o;
       });
@@ -47,7 +74,9 @@ export function serializeCareTasks(tasks: CareTask[]): string {
     .map((t) => {
       const o: CareTask = { name: (t.name || '').trim() };
       if (t.description && t.description.trim()) o.description = t.description.trim();
-      if (t.visit && t.visit.trim()) o.visit = t.visit.trim();
+      const visits = taskVisits(t);
+      // Both fields, always in step. See the note on CareTask.visit.
+      if (visits.length) { o.visits = visits; o.visit = visits[0]; }
       if (t.phrase && t.phrase.trim()) o.phrase = t.phrase.trim();
       return o;
     })
@@ -93,8 +122,8 @@ export function buildCareTaskNote(ticks: { label: string; phrase?: string; refus
 export function careTasksForVisit(tasks: CareTask[], visitName?: string | null): CareTask[] {
   const target = (visitName || '').trim().toLowerCase();
   return tasks.filter((t) => {
-    const tv = (t.visit || '').trim().toLowerCase();
-    return tv === '' || tv === target;
+    const vs = taskVisits(t);
+    return vs.length === 0 || vs.some((v) => v.toLowerCase() === target);
   });
 }
 
@@ -103,7 +132,10 @@ export function careTasksForVisit(tasks: CareTask[], visitName?: string | null):
 // on the same call collapse to one tick, which is the sensible behaviour).
 export function careTaskId(t: CareTask): string {
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-  return `care:${slug(t.visit || 'all')}:${slug(t.name)}`;
+  // Deliberately the FIRST call, not all of them: it keeps the id byte-identical
+  // to what single-call tasks already produced, so ticks recorded against
+  // existing call logs are not orphaned by this change.
+  return `care:${slug(taskVisits(t)[0] || 'all')}:${slug(t.name)}`;
 }
 
 // Ordered "On visit" choices for the task editor: the client's own planned calls

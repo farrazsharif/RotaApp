@@ -46,7 +46,7 @@ import DocumentsTab from '../components/DocumentsTab';
 import ServiceUserNotes from '../components/ServiceUserNotes';
 import RespiteSection from '../components/RespiteSection';
 import { computeServiceUserDocs, missingDocLabels, type DocKey } from '../lib/serviceUserDocuments';
-import { parseCareTasks, serializeCareTasks, visitChoices, type CareTask } from '../lib/careTasks';
+import { parseCareTasks, serializeCareTasks, visitChoices, taskVisits, type CareTask } from '../lib/careTasks';
 import { VISIT_PRESETS } from '../lib/visits';
 import CareTasksEditor from '../components/CareTasksEditor';
 import { siteTintStyle } from '../lib/siteColor';
@@ -574,11 +574,17 @@ export default function ServiceUserDetail() {
     const startEdit = () => { setTaskDraft(parseCareTasks(su.careTasks)); setEditTasks(true); };
     // Group tasks by call for the read view: "All visits" first, then each
     // planned call in order, then any other call a task names.
+    // A task can belong to several calls, and the office needs to see it under
+    // each of them — reading "Lunch Call" and not finding meal prep there,
+    // because it happened to be listed first under breakfast, is the whole
+    // problem this replaces.
     const byVisit = new Map<string, CareTask[]>();
     for (const t of tasks) {
-      const key = t.visit || '';
-      if (!byVisit.has(key)) byVisit.set(key, []);
-      byVisit.get(key)!.push(t);
+      const keys = taskVisits(t);
+      for (const key of keys.length ? keys : ['']) {
+        if (!byVisit.has(key)) byVisit.set(key, []);
+        byVisit.get(key)!.push(t);
+      }
     }
     const orderedKeys: string[] = [];
     const pushKey = (k: string) => { if (byVisit.has(k) && !orderedKeys.includes(k)) orderedKeys.push(k); };
