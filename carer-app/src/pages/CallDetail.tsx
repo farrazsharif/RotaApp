@@ -28,7 +28,7 @@ import { supportLogApi } from '../api/supportLog';
 import type { CallLogTaskDef, CallLogTaskTick } from '../lib/callLogTasks';
 import type { MedAdminStatus, CallLogSignature, ClockRecord, DueDose } from '../types';
 import { allergyRecorded, hasAllergies, dnacprLabel, parseComms, commsLabel } from '../lib/clientSafety';
-import { myTimes } from '../lib/shiftStatus';
+import { myTimes, carerIsOnShift } from '../lib/shiftStatus';
 
 // Green/amber chips summarising the tasks a carer ticked on a visit.
 function TaskBadges({ tasks }: { tasks?: string | null }) {
@@ -1017,7 +1017,7 @@ export default function CallDetail() {
   // record for it). A co-carer on a double-up who clocks in / records the visit
   // AFTER the log was saved can still sign — they just need their own record.
   const canSignLog = clockedIn || !!myAnyRecord;
-  const assignedToMe = shift.userId === user?.id || (shift.coverCarers ?? []).some((c) => c.id === user?.id);
+  const assignedToMe = carerIsOnShift(shift, user?.id);
   const startOfTodayMs = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); })();
   const isPastDay = new Date(shift.date).getTime() < startOfTodayMs;
   const isFutureDay = !shiftIsToday && !isPastDay;

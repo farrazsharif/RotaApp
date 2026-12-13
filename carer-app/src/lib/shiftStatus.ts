@@ -18,6 +18,24 @@ export function isCallDone(shift: Shift, userId: string | undefined): boolean {
 // residents), so take the earliest start and the latest end across their own
 // slots. Falls back to the visit's times, which is what every 1:1 visit and
 // every house slot without its own times uses.
+/**
+ * Is this carer actually on this visit?
+ *
+ * On a HOUSE visit (supported living) the carers are in the resident slots —
+ * `userId` and `coverCarers` are both empty — so checking only those two says
+ * "not your visit" to every carer on the call. That is how a support worker on
+ * a night shift lost the "Record this visit" option entirely: the catch-up
+ * route is gated on being assigned, and nobody is assigned on a house visit.
+ *
+ * Mirrors carerIsOnShift on the server, which has always included the slots.
+ */
+export function carerIsOnShift(shift: Shift, userId?: string): boolean {
+  if (!userId) return false;
+  if (shift.userId === userId) return true;
+  if ((shift.coverCarers ?? []).some((c) => c.id === userId)) return true;
+  return (shift.residentSlots ?? []).some((sl) => sl.userId === userId);
+}
+
 export function myTimes(shift: Shift, userId?: string): { startTime: string; endTime: string } {
   const fallback = { startTime: shift.startTime, endTime: shift.endTime };
   if (!shift.siteId || !userId) return fallback;
