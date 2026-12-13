@@ -19,6 +19,32 @@ export function isCallDone(shift: Shift, userId: string | undefined): boolean {
 // slots. Falls back to the visit's times, which is what every 1:1 visit and
 // every house slot without its own times uses.
 /**
+ * A night call that is still running, the morning after.
+ *
+ * A visit booked 20:00-08:00 is ONE call that happens to cross midnight, but
+ * it carries yesterday's date, so from 00:00 the app treated it as a past day:
+ * no clock in, "this visit can no longer be clocked in", on a call the carer
+ * was still in the middle of. True until its end time the next morning.
+ *
+ * Mirrors the same rule in the server's clockIn.
+ */
+export function overnightStillRunning(shift: Shift, now: Date = new Date()): boolean {
+  const mins = (hhmm: string) => {
+    const [h, m] = String(hhmm || '').split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  // end <= start is what makes it overnight (08:00 comes before 20:00).
+  if (mins(shift.endTime) > mins(shift.startTime)) return false;
+  const d = new Date(shift.date);
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const wasYesterday =
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate();
+  return wasYesterday && now.getHours() * 60 + now.getMinutes() < mins(shift.endTime);
+}
+
+/**
  * Is this carer actually on this visit?
  *
  * On a HOUSE visit (supported living) the carers are in the resident slots —

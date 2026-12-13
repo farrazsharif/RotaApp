@@ -28,7 +28,7 @@ import { supportLogApi } from '../api/supportLog';
 import type { CallLogTaskDef, CallLogTaskTick } from '../lib/callLogTasks';
 import type { MedAdminStatus, CallLogSignature, ClockRecord, DueDose } from '../types';
 import { allergyRecorded, hasAllergies, dnacprLabel, parseComms, commsLabel } from '../lib/clientSafety';
-import { myTimes, carerIsOnShift } from '../lib/shiftStatus';
+import { myTimes, carerIsOnShift, overnightStillRunning } from '../lib/shiftStatus';
 
 // Green/amber chips summarising the tasks a carer ticked on a visit.
 function TaskBadges({ tasks }: { tasks?: string | null }) {
@@ -996,7 +996,9 @@ export default function CallDetail() {
       ].filter(Boolean)) as { id: string; firstName: string; lastName: string }[];
   const clockedInElsewhere = !!clockStatus?.clockedIn && clockStatus.record?.shiftId !== shift.id;
   const done = isCallDone(shift, user?.id) || doneShiftIds.includes(shift.id);
-  const shiftIsToday = isToday(new Date(shift.date));
+  // A night call still in progress counts as today's, whatever date it carries.
+  const stillRunningOvernight = overnightStillRunning(shift);
+  const shiftIsToday = isToday(new Date(shift.date)) || stillRunningOvernight;
   // On a house visit this carer may work different hours from the house, so
   // the header shows theirs rather than the building's whole span.
   const myHours = myTimes(shift, user?.id);
@@ -1019,11 +1021,11 @@ export default function CallDetail() {
   const canSignLog = clockedIn || !!myAnyRecord;
   const assignedToMe = carerIsOnShift(shift, user?.id);
   const startOfTodayMs = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); })();
-  const isPastDay = new Date(shift.date).getTime() < startOfTodayMs;
+  const isPastDay = !shiftIsToday && new Date(shift.date).getTime() < startOfTodayMs;
   const isFutureDay = !shiftIsToday && !isPastDay;
   // Whether the visit has actually begun. A co-carer with no clock record is
   // only worth flagging once it has - before the start time, nobody is late.
-  const visitStarted = isPastDay || (shiftIsToday && (() => {
+  const visitStarted = isPastDay || stillRunningOvernight || (shiftIsToday && (() => {
     const d = new Date();
     const [h, m] = shift.startTime.split(':').map(Number);
     return d.getHours() * 60 + d.getMinutes() >= h * 60 + m;

@@ -472,10 +472,22 @@ export async function clockIn(req: AuthRequest, res: Response) {
     // (clientTime, below), so this gate was judging the entry by a different
     // clock than the one it would have been written with.
     const now = clientTime(at);
-    const isToday =
-      shift.date.getFullYear() === now.getFullYear() &&
-      shift.date.getMonth() === now.getMonth() &&
-      shift.date.getDate() === now.getDate();
+    const sameDay = (a: Date, b: Date) =>
+      a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    const mins = (hhmm: string) => {
+      const [h, m] = String(hhmm || '').split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+    // A night call booked 20:00-08:00 is ONE call that happens to cross
+    // midnight. Judged purely on its date it stopped being "today" at 00:00,
+    // so a support worker still in the house at 6am was told they could only
+    // clock in to today's calls - on the call they were in the middle of.
+    // It stays clockable until its end time the next morning.
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const overnight = mins(shift.endTime) <= mins(shift.startTime);
+    const stillRunning =
+      overnight && sameDay(shift.date, yesterday) && now.getHours() * 60 + now.getMinutes() < mins(shift.endTime);
+    const isToday = sameDay(shift.date, now) || stillRunning;
     if (!isToday) {
       return res.status(400).json({ error: 'You can only clock in to today\'s calls' });
     }
