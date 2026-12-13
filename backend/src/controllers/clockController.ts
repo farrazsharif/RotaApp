@@ -19,6 +19,16 @@ export async function myCalls(req: AuthRequest, res: Response) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dayStart = new Date(y, m - 1, d, 0, 0, 0);
   const dayEnd = new Date(y, m - 1, d, 23, 59, 59);
+  // Yesterday is pulled in too, then filtered below, so a night call that is
+  // still running can appear on today's list. Widening the query is the only
+  // way to reach it: whether it is still running depends on comparing its end
+  // time with the clock, which is not something the database can answer here.
+  const prevStart = new Date(y, m - 1, d - 1, 0, 0, 0);
+  const now = new Date();
+  const askingAboutToday =
+    now.getFullYear() === dayStart.getFullYear() &&
+    now.getMonth() === dayStart.getMonth() &&
+    now.getDate() === dayStart.getDate();
 
   const calls = await prisma.shift.findMany({
     where: {
@@ -34,7 +44,7 @@ export async function myCalls(req: AuthRequest, res: Response) {
         // the clock-out is still pending.
         {
           OR: [
-            { date: { gte: dayStart, lte: dayEnd } },
+            { date: { gte: prevStart, lte: dayEnd } },
             { clockRecords: { some: { userId: req.user!.id, clockOut: null } } },
           ],
         },
@@ -65,7 +75,23 @@ export async function myCalls(req: AuthRequest, res: Response) {
     },
     orderBy: [{ startTime: 'asc' }],
   });
-  res.json(calls);
+
+  // Keep yesterday out of today's list unless it has earned its place: the
+  // carer is still clocked into it, or it is a night call that has not ended
+  // yet. A support worker who forgot to clock in at 20:00 could otherwise only
+  // reach their own shift through the Rota, because Today showed nothing.
+  const mins = (hhmm: string) => {
+    const [h, mm] = String(hhmm || '').split(':').map(Number);
+    return (h || 0) * 60 + (mm || 0);
+  };
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const visible = calls.filter((c: { date: Date; startTime: string; endTime: string; clockRecords?: { clockOut: Date | null }[] }) => {
+    if (c.date >= dayStart && c.date <= dayEnd) return true;
+    if ((c.clockRecords ?? []).some((r) => !r.clockOut)) return true;
+    const overnight = mins(c.endTime) <= mins(c.startTime);
+    return askingAboutToday && overnight && nowMins < mins(c.endTime);
+  });
+  res.json(visible);
 }
 
 // Medication doses due during a shift's call window, with their current status.
