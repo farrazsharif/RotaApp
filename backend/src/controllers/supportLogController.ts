@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { clientTime } from '../lib/clientTime';
 import { prisma } from '../lib/prisma';
+import { carerShiftsOr } from '../lib/shiftAssignment';
 import { AuthRequest } from '../middleware/auth';
 
 function normalizeDomains(raw: unknown): string {
@@ -12,8 +13,36 @@ function normalizeDomains(raw: unknown): string {
 // GET /api/support-log?shiftId= | ?serviceUserId= — running support log entries,
 // oldest first (a diary through the shift). Tenant-scoped by the extension.
 export async function listSupportLog(req: AuthRequest, res: Response) {
-  const { shiftId, serviceUserId } = req.query as { shiftId?: string; serviceUserId?: string };
+  const { shiftId, serviceUserId, days } = req.query as { shiftId?: string; serviceUserId?: string; days?: string };
   if (!shiftId && !serviceUserId) return res.status(400).json({ error: 'shiftId or serviceUserId is required' });
+
+  // `days` asks for a recent window instead of one visit's diary — the carer
+  // app's handover view ("what did the last few shifts record for this
+  // person"). Capped, and the newest first, so a phone never pulls a client's
+  // whole history down a mobile connection.
+  const dayWindow = days ? Math.min(Math.max(parseInt(String(days), 10) || 0, 1), 31) : 0;
+
+  // A carer reading a person's history rather than their own visit has to be
+  // someone who actually works with that person. The shiftId path is already
+  // bounded by a visit they were given; this one is not, so check it.
+  if (req.user!.role === 'EMPLOYEE' && !shiftId && serviceUserId) {
+    const assigned = await prisma.shift.findFirst({
+      where: {
+        AND: [
+          { OR: carerShiftsOr(req.user!.id) },
+          {
+            OR: [
+              { serviceUserId: String(serviceUserId) },
+              { residentSlots: { some: { serviceUserId: String(serviceUserId) } } },
+            ],
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    if (!assigned) return res.status(403).json({ error: 'You are not assigned to this person' });
+  }
+
   const where: Record<string, unknown> = {};
   // Both filters now apply together. A house visit's entries belong to several
   // residents, so "this visit's support log" has to be narrowed by resident as
@@ -21,7 +50,13 @@ export async function listSupportLog(req: AuthRequest, res: Response) {
   // they have open. On a 1:1 visit the two agree, so nothing changes there.
   if (shiftId) where.shiftId = String(shiftId);
   if (serviceUserId) where.serviceUserId = String(serviceUserId);
-  const entries = await prisma.supportLogEntry.findMany({ where, orderBy: [{ createdAt: 'asc' }] });
+  if (dayWindow) where.createdAt = { gte: new Date(Date.now() - dayWindow * 24 * 60 * 60 * 1000) };
+
+  const entries = await prisma.supportLogEntry.findMany({
+    where,
+    orderBy: [{ createdAt: dayWindow ? 'desc' : 'asc' }],
+    ...(dayWindow ? { take: 300 } : {}),
+  });
   res.json(entries);
 }
 

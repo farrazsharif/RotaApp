@@ -25,6 +25,7 @@ import { parseCareTasks, careTasksForVisit, careTaskId, buildCareTaskNote } from
 import ChartQuickEntry from '../components/ChartQuickEntry';
 import { SUPPORT_DOMAINS, domainLabel, parseDomains } from '../lib/supportDomains';
 import { supportLogApi } from '../api/supportLog';
+import type { SupportLogEntry } from '../api/supportLog';
 import type { CallLogTaskDef, CallLogTaskTick } from '../lib/callLogTasks';
 import type { MedAdminStatus, CallLogSignature, ClockRecord, DueDose } from '../types';
 import { allergyRecorded, hasAllergies, dnacprLabel, parseComms, commsLabel } from '../lib/clientSafety';
@@ -558,6 +559,23 @@ export default function CallDetail() {
     enabled: isSLClient && !!shift?.id,
     refetchInterval: () => (clockStatus?.clockedIn ? 20000 : false),
   });
+
+  // Recent visit history for supported living.
+  //
+  // The history card below reads CALL logs, and a supported-living visit never
+  // writes one — its call log section is hidden and the carer writes support
+  // log entries instead. So the card could only ever say "No visits logged in
+  // the last 7 days", however much the previous shifts had recorded: the
+  // handover was in the support log and nothing on the phone read it back.
+  //
+  // This is that read: the last 7 days of THIS resident's entries, across all
+  // their visits. Its own query key, so the clock-out gate that counts this
+  // visit's entries is untouched.
+  const { data: supportHistory = [] } = useQuery({
+    queryKey: ['support-log-history', subjectId],
+    queryFn: () => supportLogApi.history(subjectId, 7),
+    enabled: isSLClient && !!subjectId,
+  });
   const addEntryMut = useMutation({
     mutationFn: () => {
       if (!requireResident()) return Promise.reject(new Error('No resident chosen'));
@@ -661,6 +679,21 @@ export default function CallDetail() {
   const historyLogs = callLogs
     .filter((l) => l.shiftId !== shift?.id && l.note?.trim() && Date.now() - new Date(l.createdAt).getTime() <= WEEK_MS)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  // The supported-living half of the same card. Filtered again here so the
+  // window is right even if the server ignored `days`, and this visit's own
+  // entries are left out — they are already on screen in the Support Log.
+  const historyEntries: SupportLogEntry[] = supportHistory
+    .filter((e) => e.shiftId !== shift?.id && e.body?.trim() && Date.now() - new Date(e.createdAt).getTime() <= WEEK_MS)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  // Grouped under one heading per day, so a 12-hour shift's running entries
+  // read as one handover rather than ten separate cards.
+  const historyDays: { day: string; entries: SupportLogEntry[] }[] = [];
+  historyEntries.forEach((e) => {
+    const day = format(new Date(e.createdAt), 'EEE d MMM');
+    const last = historyDays[historyDays.length - 1];
+    if (last && last.day === day) last.entries.push(e);
+    else historyDays.push({ day, entries: [e] });
+  });
   // Name(s) to credit a log to: its signers, else the author, else the recorded time.
   const logAuthors = (l: typeof callLogs[number]): string => {
     try {
@@ -1590,13 +1623,13 @@ export default function CallDetail() {
               <span className="text-gray-400 font-normal text-sm"> · last 7 days</span>
             </span>
             <span className="flex items-center gap-2">
-              <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium">{historyLogs.length}</span>
+              <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium">{historyLogs.length + historyEntries.length}</span>
               <span className={`text-gray-400 transition-transform ${showHistory ? 'rotate-180' : ''}`}>▾</span>
             </span>
           </button>
           {showHistory && (
             <div className="px-4 pb-4 space-y-2 border-t border-gray-100 pt-3">
-              {historyLogs.length === 0 ? (
+              {historyLogs.length === 0 && historyEntries.length === 0 ? (
                 <p className="text-sm text-gray-400">No visits logged in the last 7 days.</p>
               ) : (
                 historyLogs.map((l) => {
@@ -1625,6 +1658,23 @@ export default function CallDetail() {
                   );
                 })
               )}
+              {historyDays.map((g) => (
+                <div key={g.day} className="rounded-lg bg-gray-50 border border-gray-100 p-3">
+                  <p className="text-xs font-semibold text-gray-700 mb-2">{g.day}</p>
+                  <div className="space-y-3">
+                    {g.entries.map((e) => (
+                      <div key={e.id}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-gray-600">{e.userName}</span>
+                          <span className="text-xs text-gray-400 shrink-0">{format(new Date(e.createdAt), 'h:mm a')}</span>
+                        </div>
+                        <p className="text-sm text-gray-800 whitespace-pre-wrap">{e.body}</p>
+                        <DomainBadges supportDomains={e.domains} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
