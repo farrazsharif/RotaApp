@@ -534,7 +534,46 @@ export async function deleteServiceUser(req: AuthRequest, res: Response) {
     return res.status(404).json({ error: 'Service user not found' });
   }
   const existing = await prisma.serviceUser.findUnique({ where: { id: req.params.id }, select: { firstName: true, lastName: true } });
-  await prisma.serviceUser.delete({ where: { id: req.params.id } });
-  if (existing) await logAudit(req, 'SERVICE_USER_DELETED', `${existing.firstName} ${existing.lastName}`, 'Service user deleted');
+  if (!existing) return res.status(404).json({ error: 'Service user not found' });
+
+  // A supported-living resident hangs off their house visits through
+  // ShiftResidentSlot, and THAT relation restricts deletion. Prisma threw
+  // straight out of this handler, and on Express 4 a rejected promise is not
+  // an error response - it is a request that never answers. Deleting such a
+  // client showed an endless spinner in the office and the client stayed.
+  //
+  // So: say so plainly while they are still booked on a visit that has not
+  // happened yet, and otherwise clear the historic slots in the same
+  // transaction as the delete (everything else about them goes too).
+  const todayUtc = new Date();
+  todayUtc.setUTCHours(0, 0, 0, 0);
+  const live = await prisma.shiftResidentSlot.findFirst({
+    where: {
+      serviceUserId: req.params.id,
+      shift: { status: { not: 'CANCELLED' }, date: { gte: todayUtc } },
+    },
+    select: { id: true },
+  });
+  if (live) {
+    return res.status(409).json({
+      error: 'This person is still booked on house visits. Remove them from those visits first, then delete.',
+    });
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.shiftResidentSlot.deleteMany({ where: { serviceUserId: req.params.id } });
+      await tx.serviceUser.delete({ where: { id: req.params.id } });
+    });
+  } catch (e) {
+    // Never leave the caller hanging: a record that cannot be removed has to
+    // say why, not spin.
+    const msg = (e as { code?: string })?.code === 'P2003'
+      ? 'Something else in the system still refers to this person, so they cannot be deleted yet.'
+      : 'Could not delete this person.';
+    return res.status(409).json({ error: msg });
+  }
+
+  await logAudit(req, 'SERVICE_USER_DELETED', `${existing.firstName} ${existing.lastName}`, 'Service user deleted');
   res.json({ message: 'Service user deleted' });
 }
