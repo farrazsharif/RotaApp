@@ -66,8 +66,23 @@ export async function deleteFunder(req: AuthRequest, res: Response) {
       error: `This funder is still assigned to ${count} service user${count > 1 ? 's' : ''}. Remove those funding arrangements first.`,
     });
   }
+  // Invoices restrict the delete too, and that was never checked: the database
+  // refused, nothing caught it, and on Express 4 an uncaught rejection is a
+  // request that never answers - the office just watched a spinner. A funder
+  // with billing history should not be deleted anyway, so say so.
+  const invoices = await prisma.invoice.count({ where: { funderId: req.params.id } });
+  if (invoices > 0) {
+    return res.status(409).json({
+      error: `This funder has ${invoices} invoice${invoices > 1 ? 's' : ''} against it, so it cannot be deleted. Billing history has to stay.`,
+    });
+  }
   const existing = await prisma.funder.findUnique({ where: { id: req.params.id }, select: { name: true } });
-  await prisma.funder.delete({ where: { id: req.params.id } });
-  if (existing) await logAudit(req, 'FUNDER_DELETED', existing.name);
+  if (!existing) return res.status(404).json({ error: 'Funder not found' });
+  try {
+    await prisma.funder.delete({ where: { id: req.params.id } });
+  } catch {
+    return res.status(409).json({ error: 'Something else still refers to this funder, so it cannot be deleted yet.' });
+  }
+  await logAudit(req, 'FUNDER_DELETED', existing.name);
   res.json({ message: 'Funder deleted' });
 }
