@@ -941,7 +941,20 @@ async function phaseStaff() {
     const r = await api('PUT', `/users/${carerId}/dbs`, { token: TOK.admin, body: { dbsNumber: 'ZZ000000', dbsIssueDate: CTX.today } });
     assert(r.status < 400, `DBS rejected: ${r.status}`);
     await api('PUT', `/users/${carerId}/dbs`, { token: TOK.admin, body: { dbsNumber: before.dbsNumber ?? null, dbsIssueDate: before.dbsIssueDate ?? null } });
-    return 'permissions + DBS saved and restored';
+    // Put the override back exactly as it was. Leaving an empty list behind
+    // takes every capability off the carer, and the app review account then
+    // opens on a blank screen with no visits - which is how this was found.
+    // The API hands this back parsed on one route and as stored JSON on
+    // another, so accept either shape.
+    let prior = null;
+    const raw = before.permissionsOverride;
+    if (Array.isArray(raw)) prior = raw;
+    else if (typeof raw === 'string' && raw.trim()) { try { prior = JSON.parse(raw); } catch { prior = null; } }
+    await api('PUT', `/users/${carerId}/permissions`, { token: TOK.admin, body: { permissions: prior } });
+    const after = (await api('GET', `/users/${carerId}`, { token: TOK.admin })).json;
+    const same = JSON.stringify(after.permissionsOverride ?? null) === JSON.stringify(before.permissionsOverride ?? null);
+    assert(same, `the carer's permissions were left as ${JSON.stringify(after.permissionsOverride)} instead of ${JSON.stringify(before.permissionsOverride)}`);
+    return 'permissions + DBS saved and put back';
   });
 
   await check('supervision scope and a compliance waiver can be set', async () => {
@@ -1450,10 +1463,55 @@ async function phaseExtras() {
 }
 
 
+// The demo tenant is the account the app stores send to review, so the suite
+// has to leave it exactly as it found it. Snapshot what the carer sees on
+// Today before anything runs, and prove it is the same at the end. A run that
+// quietly empties the review account's day is worse than a failing test.
+async function snapshotCarerDay() {
+  CTX.carerDay = rowsOf((await api('GET', '/clock/my-calls', { token: TOK.carer })).json)
+    .map((c) => c.id).sort();
+  return CTX.carerDay.length;
+}
+
+async function checkCarerDayUnchanged() {
+  const before = CTX.carerDay || [];
+  const now = rowsOf((await api('GET', '/clock/my-calls', { token: TOK.carer })).json)
+    .map((c) => c.id).sort();
+  const lost = before.filter((id) => !now.includes(id));
+  const extra = now.filter((id) => !before.includes(id));
+  // Put the review account's day back before reporting, so a failure here is
+  // only ever a message and never a demo tenant left broken.
+  let repaired = 0;
+  for (const id of lost) {
+    const r = await api('POST', `/shifts/${id}/assign`, { token: TOK.admin, body: { userId: ME.carer.id } });
+    if (r.status < 400) repaired++;
+  }
+  assert(lost.length === 0, `${lost.length} of the demo carer's own visits vanished during this run (${repaired} put back) - something in these phases unassigns them`);
+  assert(extra.length === 0, `${extra.length} test visit(s) were left on the demo carer's day`);
+  return `unchanged - ${now.length} call${now.length === 1 ? '' : 's'}, the same ones`;
+}
+
+async function phaseSnapshot() {
+  currentPhase = 'auth';
+  await check('the demo carer\u2019s own day is recorded, to prove it survives', async () => {
+    const n = await snapshotCarerDay();
+    return `${n} call${n === 1 ? '' : 's'} on their Today screen`;
+  });
+}
+
+async function phaseCleanup() {
+  currentPhase = 'cleanup';
+  await emptyTrash();
+  await check('the demo carer\u2019s own day survived the run', checkCarerDayUnchanged);
+}
+
 // ------------------------------------------- phase: the remaining corners ---
 async function phaseCorners() {
   currentPhase = 'remaining';
-  const su = MADE.homeSu || MADE.resA || CTX.serviceUserId;
+  // Only ever a client this run created: these checks clear care plans and
+  // write placements, which must never land on the demo tenant's own people.
+  const su = MADE.homeSu || MADE.resA;
+  if (!su) { skip('the remaining corners', 'needs a test client, so run the rota phase too'); return; }
 
   await check('a care plan can be cleared', async () => {
     await api('PUT', `/care-plans/${su}`, { token: TOK.admin, body: { otherNotes: 'ZZ smoke to be cleared' }, expect: [200, 201] });
@@ -1461,8 +1519,22 @@ async function phaseCorners() {
     return 'cleared';
   });
 
-  await check('a time-off request can be approved', async () => {
-    const r = await api('POST', '/time-off', { token: TOK.carer, body: { startDate: CTX.today, endDate: CTX.today, type: 'ANNUAL_LEAVE', reason: 'ZZ smoke' }, expect: [200, 201] });
+  // Cancelled leave is kept for audit and cannot be removed through the app,
+  // so this check would leave one record behind every run. Prove the path once
+  // on a fresh tenant, then leave it alone.
+  const priorLeave = rowsOf((await api('GET', '/time-off', { token: TOK.admin })).json)
+    .some((r) => /ZZ smoke/i.test(r.reason || ''));
+  if (priorLeave) {
+    skip('a time-off request can be approved', 'already proven on this tenant; approving again would leave another cancelled record, which the app keeps for audit');
+    mark('PUT /api/time-off/:id', 'SKIP');
+  } else await check('a time-off request can be approved', async () => {
+    // Deliberately far out, past the end of any seeded rota. Approving leave
+    // correctly takes the carer off every call inside the window (see
+    // timeOffController) and cancelling it does not put them back, because a
+    // manager may already have re-covered them. Asking for leave on a day the
+    // demo carer actually works would empty the review account's rota.
+    const far = ymd(new Date(Date.now() + 700 * 86400000));
+    const r = await api('POST', '/time-off', { token: TOK.carer, body: { startDate: far, endDate: far, type: 'ANNUAL_LEAVE', reason: 'ZZ smoke' }, expect: [200, 201] });
     const id = r.json.id;
     const a = await api('PUT', `/time-off/${id}`, { token: TOK.admin, body: { status: 'APPROVED' } });
     assert(a.status < 400, `approve returned ${a.status} ${JSON.stringify(a.json).slice(0, 120)}`);
@@ -1483,7 +1555,8 @@ async function phaseCorners() {
     return `log ${put.status}, list ${logs.status}`;
   });
 
-  await check('an office-created clock record can be edited and started', async () => {
+  if (!MADE.homeShift) skip('an office-created clock record can be edited and started', 'needs the 1:1 visit phase, which makes the shift it books against');
+  else await check('an office-created clock record can be edited and started', async () => {
     const rec = await api('POST', '/clock/records', {
       token: TOK.admin,
       body: { userId: ME.carer.id, shiftId: MADE.homeShift, clockIn: new Date(Date.now() - 2 * 3600000).toISOString() },
@@ -1614,6 +1687,31 @@ function endpointInventory() {
   return [...new Set(out)].sort();
 }
 
+// What this suite has turned up, and where each one stands. Kept here so the
+// report always carries the findings next to the evidence for them.
+const FINDINGS = [
+  {
+    status: 'FIXED',
+    title: 'Deleting a client hung forever',
+    detail: 'Any client living in a supported-living house could not be deleted: the database refuses while they are on a house visit, nothing caught the refusal, and the request never answered. The office saw a spinner that never stopped and the client stayed. There is no "archive" for clients, so they could not be removed at all. Fixed in Change 249 - it now deletes, or says what is in the way.',
+  },
+  {
+    status: 'FIXED',
+    title: 'Deleting a funder with invoices hung forever',
+    detail: 'Same fault in a second place: the check covered funding arrangements but not invoices. Fixed in Change 250 - a funder with billing history now says so instead of hanging.',
+  },
+  {
+    status: 'OPEN - needs a decision',
+    title: 'A carer can read every colleague\u2019s pay and personal details',
+    detail: 'Signed in as a carer, GET /api/users returns, for every member of staff: hourly rate, email, phone, emergency contact name/phone/address, right-to-work checks and notes, fitness for work, employment history and start date. DBS data is correctly stripped; none of the rest is. The carer app never calls this endpoint, so nothing in it would break if the list were cut down to names and roles for the office only. The same applies to GET /api/reports/dashboard (office figures) and GET /api/settings/permissions.',
+  },
+  {
+    status: 'OPEN - worth doing',
+    title: 'An unexpected error anywhere leaves the request hanging',
+    detail: 'The two hangs above are instances of one cause. The API runs Express 4, where a rejected promise inside a handler is never passed on, so the error-handling middleware that exists is unreachable from async code: the caller waits forever instead of getting an error. Every one of the 310 endpoints has this shape. Worth fixing globally once, so any future slip shows as a clear error instead of an endless spinner.',
+  },
+];
+
 function patternToRegex(ep) {
   const [, rawPath] = ep.split(' ');
   const body = rawPath.replace(/^\/api/, '').replace(/\/$/, '') || '/';
@@ -1649,8 +1747,16 @@ function writeReport(file) {
   L.push('');
   L.push(`Endpoint coverage: **${byStatus.PASS.length} of ${all.length}** exercised, ${byStatus.SKIP.length} skipped on purpose, ${byStatus['NOT COVERED'].length} not reached.`);
   L.push('');
+  L.push('## Findings');
+  L.push('');
+  for (const f of FINDINGS) {
+    L.push(`### ${f.title}`);
+    L.push('');
+    L.push(`**${f.status}** — ${f.detail}`);
+    L.push('');
+  }
   if (fail.length) {
-    L.push('## What failed');
+    L.push('## What failed in this run');
     L.push('');
     for (const r of fail) L.push(`- **${r.name}** (${r.phase}) — ${r.detail}`);
     L.push('');
@@ -1691,7 +1797,7 @@ function writeReport(file) {
 }
 
 // ------------------------------------------------------------------ main ---
-const PHASES = { auth: phaseAuth, tidy: phaseTidy, read: phaseRead, rota: phaseRota, sl: phaseSl, clock: phaseClock, care: phaseCare, meds: phaseMeds, staff: phaseStaff, visit: phaseVisit, extras: phaseExtras, ops: phaseOps, money: phaseMoney, corners: phaseCorners, security: phaseSecurity, cleanup: emptyTrash };
+const PHASES = { auth: phaseAuth, snapshot: phaseSnapshot, tidy: phaseTidy, read: phaseRead, rota: phaseRota, sl: phaseSl, clock: phaseClock, care: phaseCare, meds: phaseMeds, staff: phaseStaff, visit: phaseVisit, extras: phaseExtras, ops: phaseOps, money: phaseMoney, corners: phaseCorners, security: phaseSecurity, cleanup: phaseCleanup };
 
 async function main() {
   const t0 = Date.now();

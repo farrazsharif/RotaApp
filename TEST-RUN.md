@@ -1,12 +1,30 @@
 # Caremid end-to-end test run
 
-Run: 2026-12-14T11:25:53.905Z  |  API: https://api.caremid.co.uk/api  |  tenant: demo company 322905
+Run: 2026-12-14T12:11:50.369Z  |  API: https://api.caremid.co.uk/api  |  tenant: demo company 322905
 
-**112 checks passed, 1 failed, 17 deliberately skipped.**
+**118 checks passed, 1 failed, 22 deliberately skipped.**
 
-Endpoint coverage: **254 of 310** exercised, 40 skipped on purpose, 16 not reached.
+Endpoint coverage: **265 of 310** exercised, 45 skipped on purpose, 0 not reached.
 
-## What failed
+## Findings
+
+### Deleting a client hung forever
+
+**FIXED** — Any client living in a supported-living house could not be deleted: the database refuses while they are on a house visit, nothing caught the refusal, and the request never answered. The office saw a spinner that never stopped and the client stayed. There is no "archive" for clients, so they could not be removed at all. Fixed in Change 249 - it now deletes, or says what is in the way.
+
+### Deleting a funder with invoices hung forever
+
+**FIXED** — Same fault in a second place: the check covered funding arrangements but not invoices. Fixed in Change 250 - a funder with billing history now says so instead of hanging.
+
+### A carer can read every colleague’s pay and personal details
+
+**OPEN - needs a decision** — Signed in as a carer, GET /api/users returns, for every member of staff: hourly rate, email, phone, emergency contact name/phone/address, right-to-work checks and notes, fitness for work, employment history and start date. DBS data is correctly stripped; none of the rest is. The carer app never calls this endpoint, so nothing in it would break if the list were cut down to names and roles for the office only. The same applies to GET /api/reports/dashboard (office figures) and GET /api/settings/permissions.
+
+### An unexpected error anywhere leaves the request hanging
+
+**OPEN - worth doing** — The two hangs above are instances of one cause. The API runs Express 4, where a rejected promise inside a handler is never passed on, so the error-handling middleware that exists is unreachable from async code: the caller waits forever instead of getting an error. Every one of the 310 endpoints has this shape. Worth fixing globally once, so any future slip shows as a clear error instead of an endless spinner.
+
+## What failed in this run
 
 - **a carer is refused the office-only endpoints** (permissions) — a carer could reach: GET /users → 200, GET /reports/dashboard → 200, GET /settings/permissions → 200
 
@@ -27,6 +45,11 @@ Endpoint coverage: **254 of 310** exercised, 40 skipped on purpose, 16 not reach
 - skipped — POST /api/auth/forgot-password _(sends real email)_
 - skipped — POST /api/auth/set-password _(needs an emailed token)_
 - skipped — GET /api/auth/set-password/:token _(needs an emailed token)_
+- PASS — the demo carer’s own day is recorded, to prove it survives _(3 calls on their Today screen)_
+
+### tidy
+
+- PASS — sweep up anything left by an interrupted run _(73 leftover object(s) removed)_
 
 ### read
 
@@ -34,17 +57,17 @@ Endpoint coverage: **254 of 310** exercised, 40 skipped on purpose, 16 not reach
 
 ### rota
 
-- PASS — create a site (house) _(ZZ Smoke House 23167)_
-- PASS — rename the site and read it back _(ZZ Smoke House renamed 23358)_
+- PASS — create a site (house) _(ZZ Smoke House 69924)_
+- PASS — rename the site and read it back _(ZZ Smoke House renamed 70146)_
 - PASS — reorder sites _(1 sites)_
 - PASS — create two supported-living residents in the house _(ZZSmokeAlpha + ZZSmokeBravo)_
 - PASS — edit a client and read the change back _(key safe + notes saved)_
 - PASS — record client safety info (allergies / DNACPR) _(allergies + DNACPR saved)_
-- PASS — create a house visit for today _(cmxn6rt3w01h398i3teq6jruu)_
+- PASS — create a house visit for today _(cmxn8eoru01ofh4vmqrm4hmxt)_
 - PASS — put both residents on the house visit, with the carer _(2 residents, 1 carer each)_
 - PASS — publish the visit _(published)_
 - PASS — the carer now sees the visit on Today _(4 calls today)_
-- PASS — the carer sees it on the rota endpoint too _(1107 shifts)_
+- PASS — the carer sees it on the rota endpoint too _(1131 shifts)_
 - PASS — edit the visit time and read it back _(09:00–18:00)_
 - PASS — shift count endpoint answers _({"count":1161})_
 
@@ -106,7 +129,7 @@ Endpoint coverage: **254 of 310** exercised, 40 skipped on purpose, 16 not reach
 - PASS — time off: request → list → remove _(create → read → delete)_
 - PASS — important date: add → list → edit → remove _(create → read → edit → delete)_
 - PASS — a custom role can be created, renamed and deleted _(create → read → edit → delete)_
-- PASS — staff permissions and DBS can be saved _(permissions + DBS saved and restored)_
+- PASS — staff permissions and DBS can be saved _(permissions + DBS saved and put back)_
 - PASS — supervision scope and a compliance waiver can be set _(scope 200, waiver 200)_
 - skipped — POST /api/users/ (create a staff member) _(would create a login identity on the live demo tenant)_
 - skipped — DELETE /api/users/:id + reactivate + permanent _(would deactivate the App Review account)_
@@ -172,6 +195,17 @@ Endpoint coverage: **254 of 310** exercised, 40 skipped on purpose, 16 not reach
 - PASS — funder → funding package → invoice → payment _(funder → funding → invoice → payment all round-trip)_
 - PASS — client money ledger: add → list → edit → remove _(create → read → edit → delete)_
 
+### remaining
+
+- PASS — a care plan can be cleared _(cleared)_
+- skipped — a time-off request can be approved _(already proven on this tenant; approving again would leave another cancelled record, which the app keeps for audit)_
+- PASS — a live-in placement keeps a daily log _(log 200, list 200)_
+- PASS — an office-created clock record can be edited and started _(created → edited → start 400 → removed)_
+- skipped — DELETE /api/service-plan-template/ _(would wipe the company’s own service-plan template)_
+- skipped — POST /api/cqc/statements/:key/review _(the demo tenant has no CQC statements seeded)_
+- skipped — POST /api/audit/:id/undo _(nothing undoable was produced by this run)_
+- skipped — DELETE /api/payments/:id _(needs an invoice, which needs billable visits in the period)_
+
 ### permissions
 
 - **FAIL** — a carer is refused the office-only endpoints _(a carer could reach: GET /users → 200, GET /reports/dashboard → 200, GET /settings/permissions → 200)_
@@ -184,6 +218,7 @@ Endpoint coverage: **254 of 310** exercised, 40 skipped on purpose, 16 not reach
 ### cleanup
 
 - PASS — test data removed _(17 objects deleted)_
+- PASS — the demo carer’s own day survived the run _(unchanged - 3 calls, the same ones)_
 
 ## Deliberately not tested
 
@@ -192,7 +227,9 @@ These would have real-world side effects on a live tenant that is also Apple’s
 - `DELETE /api/admin/reset-test-data`
 - `DELETE /api/documents/:id`
 - `DELETE /api/family-links/:id`
+- `DELETE /api/payments/:id`
 - `DELETE /api/policies/:id/attachment`
+- `DELETE /api/service-plan-template/`
 - `DELETE /api/users/:id`
 - `DELETE /api/users/:id/permanent`
 - `GET /api/auth/set-password/:token`
@@ -207,11 +244,13 @@ These would have real-world side effects on a live tenant that is also Apple’s
 - `GET /api/policies/:id/attachment`
 - `PATCH /api/documents/:id`
 - `POST /api/assistant/chat`
+- `POST /api/audit/:id/undo`
 - `POST /api/auth/forgot-password`
 - `POST /api/auth/set-password`
 - `POST /api/auth/signup`
 - `POST /api/billing/checkout`
 - `POST /api/billing/portal`
+- `POST /api/cqc/statements/:key/review`
 - `POST /api/family-links/`
 - `POST /api/financial-transactions/:id/receipt`
 - `POST /api/platform/companies/:id/active`
@@ -229,25 +268,10 @@ These would have real-world side effects on a live tenant that is also Apple’s
 - `POST /api/users/:id/reset-password`
 - `POST /api/users/dbs/import`
 - `PUT /api/auth/change-password`
+- `PUT /api/time-off/:id`
 
 ## Not reached by this run
 
-- `DELETE /api/care-plans/:serviceUserId`
-- `DELETE /api/payments/:id`
-- `DELETE /api/service-plan-template/`
-- `GET /api/governance/audits/:id`
-- `GET /api/incidents/:id`
-- `GET /api/placements/:id/logs`
-- `GET /api/policies/:id`
-- `GET /api/reviews/:id`
-- `GET /api/staff-supervision/:id`
-- `GET /api/supervision/spot-checks/:id`
-- `POST /api/audit/:id/undo`
-- `POST /api/clock/records/:id/start`
-- `POST /api/cqc/statements/:key/review`
-- `PUT /api/clock/records/:id`
-- `PUT /api/placements/:id/logs/:date`
-- `PUT /api/time-off/:id`
 
 ## Needs a real phone (cannot be tested from here)
 
