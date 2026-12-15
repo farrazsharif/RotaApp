@@ -427,15 +427,34 @@ export default function CallDetail() {
   // Nothing may be written on a house visit until a resident is chosen —
   // otherwise the record has no file to go in, and the server would refuse it
   // with a message about a missing id rather than the real reason.
+  //
+  // The carer is usually scrolled right down to the Support Log or the meds
+  // when they press save, and the picker is at the very top of the screen. A
+  // banner up there is a banner they never see: all they get is "try again",
+  // which can only fail again. So the refusal carries its own words, every
+  // button shows them where the carer is actually looking, and the picker is
+  // scrolled back into view.
+  const PICK_RESIDENT = 'Choose which resident this is for — tap their name at the top of this screen.';
+  const residentPickerRef = useRef<HTMLDivElement | null>(null);
   const requireResident = (): boolean => {
     if (isHouse && !residentId) {
-      setResidentPrompt('Choose which resident this is for first.');
+      setResidentPrompt(PICK_RESIDENT);
+      residentPickerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return false;
     }
     setResidentPrompt(null);
     return true;
   };
   const [residentPrompt, setResidentPrompt] = useState<string | null>(null);
+
+  // A refusal the app made itself, carrying the words the carer should read.
+  const needsResident = () => Object.assign(new Error(PICK_RESIDENT), { needsResident: true });
+  // The real reason, wherever it came from: the server's own message, the
+  // app's own refusal, or — failing both — the generic line.
+  const reasonFor = (err: unknown, fallback: string): string => {
+    const e = err as { response?: { data?: { error?: string } }; needsResident?: boolean; message?: string };
+    return e?.response?.data?.error || (e?.needsResident ? e.message || PICK_RESIDENT : fallback);
+  };
 
   const { data: residentRecord } = useQuery({
     queryKey: ['service-user', subjectId],
@@ -488,7 +507,7 @@ export default function CallDetail() {
 
   const financeMut = useMutation({
     mutationFn: async () => {
-      if (!requireResident()) throw new Error('No resident chosen');
+      if (!requireResident()) throw needsResident();
       const amountOut = parseFloat(finOut);
       const amountIn = parseFloat(finIn);
       const body: {
@@ -520,7 +539,7 @@ export default function CallDetail() {
       resetFinanceForm();
       qc.invalidateQueries({ queryKey: ['finance', subjectId] });
     },
-    onError: (err: any) => setFinError(err?.response?.data?.error || 'Could not save the transaction. Please try again.'),
+    onError: (err: unknown) => setFinError(reasonFor(err, 'Could not save the transaction. Please try again.')),
   });
 
   // A transaction needs an amount (in or out) and EITHER an e-signature OR
@@ -578,7 +597,7 @@ export default function CallDetail() {
   });
   const addEntryMut = useMutation({
     mutationFn: () => {
-      if (!requireResident()) return Promise.reject(new Error('No resident chosen'));
+      if (!requireResident()) return Promise.reject(needsResident());
       return supportLogApi.create({ serviceUserId: subjectId, shiftId: shift!.id, body: entryText.trim(), domains: entryDomains });
     },
     onSuccess: () => {
@@ -784,7 +803,7 @@ export default function CallDetail() {
   const saveAllMut = useMutation({
     mutationFn: () =>
       !requireResident()
-        ? Promise.reject(new Error('No resident chosen'))
+        ? Promise.reject(needsResident())
         : Promise.all(
         Object.values(picks).map((p) =>
           medicationsApi.recordAdministration({
@@ -800,7 +819,7 @@ export default function CallDetail() {
         ),
       ),
     onSuccess: () => { setPicks({}); qc.invalidateQueries({ queryKey: ['shift-meds', id] }); },
-    onError: () => alert('Could not save the medication. Please try again.'),
+    onError: (err: unknown) => alert(reasonFor(err, 'Could not save the medication. Please try again.')),
   });
 
   // One dose card — used for both scheduled doses and as-required (PRN) meds.
@@ -906,7 +925,7 @@ export default function CallDetail() {
 
   const logMut = useMutation({
     mutationFn: () => {
-      if (!requireResident()) return Promise.reject(new Error('No resident chosen'));
+      if (!requireResident()) return Promise.reject(needsResident());
       return callLogsApi.create({ serviceUserId: subjectId, shiftId: shift!.id, note: finalNote, tasks: tickList, ...(isSL ? { supportDomains: supportKeys } : {}) });
     },
     onSuccess: () => {
@@ -920,7 +939,7 @@ export default function CallDetail() {
       qc.invalidateQueries({ queryKey: ['call-logs', subjectId] });
       setTimeout(() => setLogSent(false), 2000);
     },
-    onError: (err: any) => setLogError(err?.response?.data?.error || 'Could not save the note. Please try again.'),
+    onError: (err: unknown) => setLogError(reasonFor(err, 'Could not save the note. Please try again.')),
   });
 
   // Co-carer signs the shared log the first carer wrote (no retyping).
@@ -1112,12 +1131,14 @@ export default function CallDetail() {
         {/* A house visit covers several residents, so the carer chooses who
             they are recording for. The choice scopes this whole screen. */}
         {isHouse && residents.length > 1 && (
-          <ResidentSwitcher
-            residents={residents}
-            value={residentId}
-            onChange={setResidentId}
-            houseName={shift.site?.name}
-          />
+          <div ref={residentPickerRef}>
+            <ResidentSwitcher
+              residents={residents}
+              value={residentId}
+              onChange={setResidentId}
+              houseName={shift.site?.name}
+            />
+          </div>
         )}
         {residentPrompt && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
@@ -1919,7 +1940,9 @@ export default function CallDetail() {
             >
               {addEntryMut.isPending ? 'Adding…' : '+ Add log entry'}
             </button>
-            {addEntryMut.isError && <p className="text-xs text-red-600 mt-1">Could not add — try again.</p>}
+            {addEntryMut.isError && (
+              <p className="text-xs text-red-600 mt-1">{reasonFor(addEntryMut.error, 'Could not add — try again.')}</p>
+            )}
           </div>
         )}
 
