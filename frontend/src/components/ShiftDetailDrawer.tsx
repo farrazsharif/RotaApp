@@ -81,7 +81,14 @@ export default function ShiftDetailDrawer({ shiftId, focusCarerId, onClose }: Pr
   // Only this visit's log(s) — the endpoint returns the client's whole history.
   const logs = allLogs.filter((l) => l.shift?.id === shiftId);
 
-  const isSL = (shift?.serviceUser as { careType?: string } | undefined)?.careType === 'SUPPORTED_LIVING';
+  // A house shift is booked against the house rather than one resident, so it
+  // carries no serviceUser to read a careType from. Testing only that careType
+  // left isSL false on every house visit, so the support log was never fetched
+  // and the panel fell through to 'No call log recorded for this visit' - on
+  // visits the carers had written up in full.
+  const isHouse = !!shift?.siteId;
+  const isSL =
+    isHouse || (shift?.serviceUser as { careType?: string } | undefined)?.careType === 'SUPPORTED_LIVING';
   const { data: supportEntries = [] } = useQuery({
     queryKey: ['support-log-shift', shiftId],
     queryFn: () => supportLogApi.listByShift(shiftId),
@@ -92,11 +99,28 @@ export default function ShiftDetailDrawer({ shiftId, focusCarerId, onClose }: Pr
   const carerName = (uid: string): string => {
     if (shift?.user && shift.user.id === uid) return `${shift.user.firstName} ${shift.user.lastName}`;
     const cc = shift?.coverCarers?.find((c) => c.id === uid);
-    return cc ? `${cc.firstName} ${cc.lastName}` : 'Carer';
+    if (cc) return `${cc.firstName} ${cc.lastName}`;
+    // House shift: the carer is in a resident slot, not on the shift itself.
+    // Without this the clock in/out list named every one of them 'Carer'.
+    const slot = shift?.residentSlots?.find((s) => s.user?.id === uid);
+    return slot?.user ? `${slot.user.firstName} ${slot.user.lastName}` : 'Carer';
   };
 
   const su = shift?.serviceUser;
-  const carers = shift ? [shift.user, ...(shift.coverCarers ?? [])].filter(Boolean) as { id: string; firstName: string; lastName: string }[] : [];
+  // On a house shift the carers sit in the resident slots; `user` and
+  // `coverCarers` are both empty by design. Reading only those two is what made
+  // every Supported Living visit report 'Unassigned', however many carers had
+  // worked it and clocked in and out of it.
+  const carers = (() => {
+    if (!shift) return [];
+    const all = [
+      shift.user,
+      ...(shift.coverCarers ?? []),
+      ...(shift.residentSlots ?? []).map((s) => s.user),
+    ].filter(Boolean) as { id: string; firstName: string; lastName: string }[];
+    // One carer can cover two residents on the same visit - list them once.
+    return all.filter((c, i) => all.findIndex((o) => o.id === c.id) === i);
+  })();
 
   return (
     <div className="fixed inset-0 z-50">

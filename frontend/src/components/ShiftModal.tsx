@@ -520,7 +520,14 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
   const availableUsers = users.filter(
     (u) => !assignedIds.includes(u.id) && `${u.firstName} ${u.lastName}`.toLowerCase().includes(employeeSearch.trim().toLowerCase())
   );
-  const fullyAssigned = assignedIds.length >= cover;
+  // A house shift keeps its carers in the resident slots, never in `userId` or
+  // `coverCarers`, so assignedIds is empty on one by design. Measured against
+  // those it could never be "fully assigned", which left Update & Republish
+  // permanently disabled on every Supported Living house visit.
+  const houseShift = target === 'house';
+  const fullyAssigned = houseShift
+    ? slots.length > 0 && slots.every((sl) => !!sl.userId)
+    : assignedIds.length >= cover;
 
   // The two-pane Employee Assignment layout only applies when a manager is
   // editing an existing shift — creating a new shift keeps the original
@@ -982,7 +989,9 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
             <div className="flex-1" />
             <button type="button" onClick={onClose} className="btn-secondary btn">Close</button>
             {!readOnly && !shift && (() => {
-              const fullyAssigned = assignedIds.length >= cover;
+              // Uses the house-aware fullyAssigned above: a new house visit is
+              // staffed in its resident slots, so a local assignedIds check
+              // here would refuse to publish it however many carers it has.
               // A recurring repeat creates several draft shifts at once, but
               // publish only ever targets one shift id — so this shortcut is
               // only offered for a single, non-recurring visit.
@@ -1259,15 +1268,30 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
             <div className="w-full lg:w-1/2 p-6 space-y-4 lg:overflow-y-auto">
               <div>
                 <h3 className="font-semibold text-gray-900">Carer Assignment</h3>
-                <p className="text-xs text-gray-500">{assignedIds.length} of {cover} slot{cover > 1 ? 's' : ''} filled</p>
+                {houseShift ? (
+                  <p className="text-xs text-gray-500">
+                    {slots.filter((sl) => sl.userId).length} of {slots.length} slot
+                    {slots.length === 1 ? '' : 's'} filled — chosen per resident on the left.
+                  </p>
+                ) : (
+                  <p className="text-xs text-gray-500">{assignedIds.length} of {cover} slot{cover > 1 ? 's' : ''} filled</p>
+                )}
               </div>
 
-              <input
-                value={employeeSearch}
-                onChange={(e) => setEmployeeSearch(e.target.value)}
-                placeholder="Search by employee name"
-                className="input"
-              />
+              {houseShift ? (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+                  This visit is booked against the house, so its carers are set on the left, under
+                  “Who needs carers, and how many”. A carer added here would not be on the visit at
+                  all — they would not see it on their phone and could not clock in.
+                </p>
+              ) : (
+                <input
+                  value={employeeSearch}
+                  onChange={(e) => setEmployeeSearch(e.target.value)}
+                  placeholder="Search by employee name"
+                  className="input"
+                />
+              )}
 
               {shift.seriesId && (
                 <div className="rounded-lg border border-blue-200 bg-blue-50 p-2.5 space-y-2 text-sm">
@@ -1331,6 +1355,7 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
                 </div>
               )}
 
+              {!houseShift && (<>
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">
                   Who Is Working ({assignedUsers.length})
@@ -1382,6 +1407,7 @@ export default function ShiftModal({ shift, defaultDate, onClose, onAssignUndo }
                   {availableUsers.length === 0 && <p className="text-sm text-gray-400">No matching employees.</p>}
                 </div>
               </div>
+              </>)}
             </div>
           </div>
 
