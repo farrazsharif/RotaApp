@@ -44,7 +44,7 @@ export function Nav() {
           Caremid
         </a>
 
-        <nav className="hidden items-center gap-9 text-[14px] font-semibold text-white/65 lg:flex">
+        <nav className="hidden items-center gap-6 text-[14px] font-semibold text-white/65 lg:flex xl:gap-9">
           {links.map((l) => (
             <a key={l.href} href={l.href} className="transition-colors hover:text-white">
               {l.label}
@@ -53,10 +53,10 @@ export function Nav() {
         </nav>
 
         <div className="hidden items-center gap-5 lg:flex">
-          <a href={CARER_URL} className="text-[14px] font-semibold text-white/65 transition-colors hover:text-white">
+          <a href={CARER_URL} className="hidden text-[14px] font-semibold text-white/65 transition-colors hover:text-white xl:inline">
             Carer login
           </a>
-          <a href={APP_URL} className="text-[14px] font-semibold text-white/65 transition-colors hover:text-white">
+          <a href={APP_URL} className="hidden text-[14px] font-semibold text-white/65 transition-colors hover:text-white xl:inline">
             Manager login
           </a>
           <a
