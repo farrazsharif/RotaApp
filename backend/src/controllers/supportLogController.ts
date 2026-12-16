@@ -13,7 +13,12 @@ function normalizeDomains(raw: unknown): string {
 // GET /api/support-log?shiftId= | ?serviceUserId= — running support log entries,
 // oldest first (a diary through the shift). Tenant-scoped by the extension.
 export async function listSupportLog(req: AuthRequest, res: Response) {
-  const { shiftId, serviceUserId, days } = req.query as { shiftId?: string; serviceUserId?: string; days?: string };
+  const { shiftId, serviceUserId, days, before } = req.query as {
+    shiftId?: string;
+    serviceUserId?: string;
+    days?: string;
+    before?: string;
+  };
   if (!shiftId && !serviceUserId) return res.status(400).json({ error: 'shiftId or serviceUserId is required' });
 
   // `days` asks for a recent window instead of one visit's diary — the carer
@@ -21,6 +26,14 @@ export async function listSupportLog(req: AuthRequest, res: Response) {
   // person"). Capped, and the newest first, so a phone never pulls a client's
   // whole history down a mobile connection.
   const dayWindow = days ? Math.min(Math.max(parseInt(String(days), 10) || 0, 1), 31) : 0;
+
+  // `before` moves that window back to the visit being read instead of now.
+  // Without it, a carer opening a completed visit from a fortnight ago was
+  // shown the last 7 days of TODAY - days with nothing to do with the night
+  // they had open - so the handover read empty on every past visit. An older
+  // app sends no `before` and still gets the window measured to now.
+  const parsed = before ? Date.parse(String(before)) : NaN;
+  const anchor = Number.isFinite(parsed) ? parsed : Date.now();
 
   // A carer reading a person's history rather than their own visit has to be
   // someone who actually works with that person. The shiftId path is already
@@ -50,7 +63,12 @@ export async function listSupportLog(req: AuthRequest, res: Response) {
   // they have open. On a 1:1 visit the two agree, so nothing changes there.
   if (shiftId) where.shiftId = String(shiftId);
   if (serviceUserId) where.serviceUserId = String(serviceUserId);
-  if (dayWindow) where.createdAt = { gte: new Date(Date.now() - dayWindow * 24 * 60 * 60 * 1000) };
+  if (dayWindow) {
+    const from = new Date(anchor - dayWindow * 24 * 60 * 60 * 1000);
+    // The upper bound only applies when the caller anchored the window, so a
+    // request without `before` behaves exactly as it did.
+    where.createdAt = Number.isFinite(parsed) ? { gte: from, lte: new Date(anchor) } : { gte: from };
+  }
 
   const entries = await prisma.supportLogEntry.findMany({
     where,

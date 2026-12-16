@@ -590,9 +590,22 @@ export default function CallDetail() {
   // This is that read: the last 7 days of THIS resident's entries, across all
   // their visits. Its own query key, so the clock-out gate that counts this
   // visit's entries is untouched.
+  // The handover window is the 7 days BEFORE the visit on screen, not the 7
+  // days before now. Measured from now, a carer opening a completed visit from
+  // a fortnight ago was shown today's week - days with nothing to do with the
+  // night they had open - so the card read "no visits logged" however much
+  // those shifts had recorded. End of the visit's own day, built from its date
+  // parts so a midnight-UTC date cannot slide a day in British Summer Time.
+  const historyAnchor = (() => {
+    const [y, m, d] = String(shift?.date ?? '').slice(0, 10).split('-').map(Number);
+    if (!y || !m || !d) return new Date();
+    return new Date(y, m - 1, d, 23, 59, 59, 999);
+  })();
   const { data: supportHistory = [] } = useQuery({
-    queryKey: ['support-log-history', subjectId],
-    queryFn: () => supportLogApi.history(subjectId, 7),
+    // The anchor is part of the key: two visits on different days are two
+    // different reads of the same person's log.
+    queryKey: ['support-log-history', subjectId, historyAnchor.toDateString()],
+    queryFn: () => supportLogApi.history(subjectId, 7, historyAnchor.toISOString()),
     enabled: isSLClient && !!subjectId,
   });
   const addEntryMut = useMutation({
@@ -694,15 +707,25 @@ export default function CallDetail() {
   // Recent visit history: the last 7 days of this client's logs from OTHER
   // visits, so the incoming carer can see what previous carers did and continue
   // from there. Read-only — each log stays attributed to whoever wrote it.
+  // On a house visit nothing is looked up until a resident is chosen, so an
+  // empty history there means "not asked yet", not "nothing was written".
+  const needsResidentPick = isHouse && !residentId;
   const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  // Same window the server was asked for, applied again here so an older
+  // backend that ignores `before` still shows the right week.
+  const anchorMs = historyAnchor.getTime();
+  const inWindow = (iso: string): boolean => {
+    const t = new Date(iso).getTime();
+    return Number.isFinite(t) && t <= anchorMs && anchorMs - t <= WEEK_MS;
+  };
   const historyLogs = callLogs
-    .filter((l) => l.shiftId !== shift?.id && l.note?.trim() && Date.now() - new Date(l.createdAt).getTime() <= WEEK_MS)
+    .filter((l) => l.shiftId !== shift?.id && l.note?.trim() && inWindow(l.createdAt))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   // The supported-living half of the same card. Filtered again here so the
   // window is right even if the server ignored `days`, and this visit's own
   // entries are left out — they are already on screen in the Support Log.
   const historyEntries: SupportLogEntry[] = supportHistory
-    .filter((e) => e.shiftId !== shift?.id && e.body?.trim() && Date.now() - new Date(e.createdAt).getTime() <= WEEK_MS)
+    .filter((e) => e.shiftId !== shift?.id && e.body?.trim() && inWindow(e.createdAt))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   // Grouped under one heading per day, so a 12-hour shift's running entries
   // read as one handover rather than ten separate cards.
@@ -1641,17 +1664,32 @@ export default function CallDetail() {
           >
             <span className="font-semibold text-gray-800">
               📖 Recent visit history
-              <span className="text-gray-400 font-normal text-sm"> · last 7 days</span>
+              <span className="text-gray-400 font-normal text-sm">
+                {' '}· {shiftIsToday ? 'last 7 days' : 'the 7 days before this visit'}
+              </span>
             </span>
             <span className="flex items-center gap-2">
-              <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium">{historyLogs.length + historyEntries.length}</span>
+              <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-medium">
+                {/* No resident picked means nothing was looked up at all - a
+                    '0' there read as "nothing was written", which was wrong. */}
+                {needsResidentPick ? '–' : historyLogs.length + historyEntries.length}
+              </span>
               <span className={`text-gray-400 transition-transform ${showHistory ? 'rotate-180' : ''}`}>▾</span>
             </span>
           </button>
           {showHistory && (
             <div className="px-4 pb-4 space-y-2 border-t border-gray-100 pt-3">
-              {historyLogs.length === 0 && historyEntries.length === 0 ? (
-                <p className="text-sm text-gray-400">No visits logged in the last 7 days.</p>
+              {needsResidentPick ? (
+                <p className="text-sm text-gray-500">
+                  Choose which resident this is for — tap their name at the top of this screen — and
+                  their recent visits will show here.
+                </p>
+              ) : historyLogs.length === 0 && historyEntries.length === 0 ? (
+                <p className="text-sm text-gray-400">
+                  {shiftIsToday
+                    ? 'No visits logged in the last 7 days.'
+                    : 'No visits logged in the 7 days before this visit.'}
+                </p>
               ) : (
                 historyLogs.map((l) => {
                   const authors = logAuthors(l);
