@@ -421,6 +421,9 @@ export default function CallDetail() {
     if (isHouse && !residentId && residents.length === 1) setResidentId(residents[0].id);
   }, [isHouse, residentId, residents]);
   const subjectId = isHouse ? residentId : shift?.serviceUserId ?? '';
+  // Whose record this screen is writing into. Only a house visit can get
+  // this wrong, so a 1:1 visit has no use for it.
+  const selectedResident = isHouse ? residents.find((r) => r.id === residentId) : undefined;
 
   // The chosen resident's full record (address, care tasks, whether their money
   // is handled). The shift only carries their name.
@@ -1951,6 +1954,30 @@ export default function CallDetail() {
                   These will send on their own. Don't delete the app — that would lose them.
                 </p>
               </div>
+            )}
+
+            {/* The resident picker is at the very top of the screen, above the
+                tasks, the care plan and every entry already written. By the
+                time a carer reaches this box they cannot see who they picked,
+                and notes about one resident were being filed under another.
+                Tapping this goes back to the picker. */}
+            {selectedResident && (
+              <button
+                type="button"
+                onClick={() => residentPickerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                disabled={residents.length < 2}
+                className="mb-1.5 flex w-full items-baseline gap-1.5 text-left text-xs text-gray-500 disabled:cursor-default"
+              >
+                <span>
+                  Writing in{' '}
+                  <span className="font-semibold text-gray-800">
+                    {selectedResident.firstName} {selectedResident.lastName}
+                  </span>
+                  ’s record
+                </span>
+                {/* Nothing to change when the house has one resident on it. */}
+                {residents.length > 1 && <span className="font-medium text-blue-600">change</span>}
+              </button>
             )}
 
             <textarea
