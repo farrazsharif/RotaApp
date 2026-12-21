@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { hoursReport, overtimeReport, coverageReport, scheduledHoursReport, cribSheetReport, dashboardStats, shiftRoles, lateCheckinsList, missedMedsList, notAtHomeList, ecmReport, saveEcmNote } from '../controllers/reportController';
+import { hoursReport, overtimeReport, coverageReport, scheduledHoursReport, cribSheetReport, dashboardStats, expiringComplianceList, shiftRoles, lateCheckinsList, missedMedsList, notAtHomeList, ecmReport, saveEcmNote } from '../controllers/reportController';
 import { authenticate, requireRole } from '../middleware/auth';
 import { requirePermission } from '../middleware/permissions';
 
@@ -11,6 +11,9 @@ router.get('/dashboard', dashboardStats);
 router.get('/late-checkins', lateCheckinsList);
 router.get('/missed-meds', missedMedsList);
 router.get('/not-at-home', notAtHomeList);
+// Rows behind the dashboard's "DBS / training expiring" tile. Same capability
+// as the Staff pages this data belongs to - it carries staff names.
+router.get('/expiring-compliance', requirePermission('manage_staff'), expiringComplianceList);
 router.get('/hours', requirePermission('view_reports'), hoursReport);
 router.get('/overtime', requirePermission('view_reports'), overtimeReport);
 router.get('/coverage', requirePermission('view_reports'), coverageReport);

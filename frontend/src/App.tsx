@@ -15,6 +15,7 @@ import Reports from './pages/Reports';
 import Cqc from './pages/Cqc';
 import LateCheckins from './pages/LateCheckins';
 import MissedMeds from './pages/MissedMeds';
+import ExpiringCompliance from './pages/ExpiringCompliance';
 import NotAtHome from './pages/NotAtHome';
 import Users from './pages/Users';
 import StaffDetail from './pages/StaffDetail';
@@ -136,6 +137,7 @@ function AppRoutes() {
         <Route path="cqc" element={<CapabilityRoute cap="manage_cqc"><Cqc /></CapabilityRoute>} />
         <Route path="late-checkins" element={<CapabilityRoute cap="manage_schedule"><LateCheckins /></CapabilityRoute>} />
         <Route path="missed-meds" element={<CapabilityRoute cap="manage_medications"><MissedMeds /></CapabilityRoute>} />
+        <Route path="expiring-compliance" element={<CapabilityRoute cap="manage_staff"><ExpiringCompliance /></CapabilityRoute>} />
         <Route path="not-at-home" element={<CapabilityRoute cap="manage_medications"><NotAtHome /></CapabilityRoute>} />
         <Route path="finances" element={<Finances />} />
         <Route path="users" element={<CapabilityRoute cap="manage_staff"><Users /></CapabilityRoute>} />

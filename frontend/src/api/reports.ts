@@ -42,10 +42,16 @@ export interface EcmRow {
   status: 'attended' | 'no_clock_out' | 'not_attended'; short: boolean; ecmNote: string;
 }
 
+export interface ComplianceRow {
+  id: string; userId: string; staffName: string;
+  kind: 'TRAINING' | 'DATE'; item: string; date: string; daysLeft: number;
+}
+
 export const reportsApi = {
   dashboard: () => api.get<DashboardStats>('/reports/dashboard').then((r) => r.data),
   lateCheckins: () => api.get<LateCheckinRow[]>('/reports/late-checkins').then((r) => r.data),
   missedMeds: () => api.get<MissedMedRow[]>('/reports/missed-meds').then((r) => r.data),
+  expiringCompliance: () => api.get<ComplianceRow[]>('/reports/expiring-compliance').then((r) => r.data),
   notAtHome: (days: number) =>
     api.get<NotAtHomeRow[]>('/reports/not-at-home', { params: { days } }).then((r) => r.data),
   hours: (params: { startDate: string; endDate: string; userId?: string }) =>

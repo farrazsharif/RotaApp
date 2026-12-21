@@ -126,7 +126,7 @@ export default function Dashboard() {
               {stats.unassignedToday > 0 && <AlertTile count={stats.unassignedToday} label="Unassigned visits today" tone="danger" to="/schedule" />}
               {stats.missedMeds > 0 && <AlertTile count={stats.missedMeds} label="Meds missed today" tone="warning" to="/missed-meds" />}
               {stats.openIncidents > 0 && <AlertTile count={stats.openIncidents} label={`Open incident${stats.openIncidents === 1 ? '' : 's'}`} tone="warning" to="/incidents" />}
-              {stats.expiringCompliance > 0 && <AlertTile count={stats.expiringCompliance} label="DBS / training expiring" tone="warning" to="/users" />}
+              {stats.expiringCompliance > 0 && <AlertTile count={stats.expiringCompliance} label="DBS / training expiring" tone="warning" to="/expiring-compliance" />}
             </div>
           </div>
         ) : (

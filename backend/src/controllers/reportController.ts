@@ -759,6 +759,98 @@ export async function missedMedsList(req: AuthRequest, res: Response) {
   res.json(rows);
 }
 
+export interface ComplianceRow {
+  id: string;
+  userId: string;
+  staffName: string;
+  kind: 'TRAINING' | 'DATE';
+  item: string;
+  date: string;
+  daysLeft: number;
+}
+
+// The single source of truth for "DBS / training expiring".
+//
+// The dashboard tile and the Expiring compliance page BOTH come from here, so
+// the number on the tile is always exactly the number of rows on the page it
+// links to. Anything that changes what counts belongs in this function and
+// nowhere else.
+//
+// What counts:
+//   - training: the LATEST record per (staff, course) whose expiry has passed
+//     or falls within 30 days. Deduped so superseded history records (e.g. the
+//     certificate before an annual refresher) are not counted twice. There is
+//     no lower bound, so already-expired training stays on the list until it
+//     is renewed.
+//   - important dates: a staff important date falling between today and 30
+//     days out. These are free-text labels typed by the office.
+//
+// NOT counted: a DBS over three years old. The DBS register works that out
+// from the issue date (see frontend lib/dbs.ts) and nothing feeds it back
+// here, so a DBS only appears if somebody typed it in as an important date.
+export async function expiringComplianceRows(user: AuthRequest['user']): Promise<ComplianceRow[]> {
+  const now = new Date();
+  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const in30 = new Date(now);
+  in30.setDate(in30.getDate() + 30);
+
+  const staffScope = relatedStaffScopeWhere(user);
+
+  const [trainingRecords, importantDates] = await Promise.all([
+    prisma.training.findMany({
+      where: { expiresAt: { not: null }, user: isScoped(user) ? { active: true, OR: staffScopeOr(user) } : { active: true } },
+      select: { id: true, userId: true, course: true, expiresAt: true, user: { select: { firstName: true, lastName: true } } },
+      orderBy: { date: 'desc' },
+    }),
+    prisma.importantDate.findMany({
+      where: { date: { gte: todayStart, lte: in30 }, ...staffScope },
+      select: { id: true, userId: true, label: true, date: true, user: { select: { firstName: true, lastName: true } } },
+    }),
+  ]);
+
+  const wholeDays = (d: Date) => Math.round((d.getTime() - todayStart.getTime()) / 86_400_000);
+  const name = (u: { firstName: string; lastName: string }) => `${u.firstName} ${u.lastName}`.replace(/\s+/g, ' ').trim();
+
+  const rows: ComplianceRow[] = [];
+
+  const seen = new Set<string>();
+  for (const r of trainingRecords) {
+    const k = `${r.userId}::${r.course.toLowerCase()}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (!r.expiresAt || r.expiresAt.getTime() > in30.getTime()) continue;
+    rows.push({
+      id: `training:${r.id}`,
+      userId: r.userId,
+      staffName: name(r.user),
+      kind: 'TRAINING',
+      item: r.course,
+      date: r.expiresAt.toISOString(),
+      daysLeft: wholeDays(r.expiresAt),
+    });
+  }
+
+  for (const d of importantDates) {
+    rows.push({
+      id: `date:${d.id}`,
+      userId: d.userId,
+      staffName: name(d.user),
+      kind: 'DATE',
+      item: d.label,
+      date: d.date.toISOString(),
+      daysLeft: wholeDays(d.date),
+    });
+  }
+
+  // Most overdue first, then soonest due.
+  rows.sort((a, b) => a.date.localeCompare(b.date) || a.staffName.localeCompare(b.staffName));
+  return rows;
+}
+
+export async function expiringComplianceList(req: AuthRequest, res: Response) {
+  res.json(await expiringComplianceRows(req.user));
+}
+
 export async function dashboardStats(req: AuthRequest, res: Response) {
   const now = new Date();
   // Anchor day maths to UTC — shift dates are stored at UTC midnight, so
@@ -772,26 +864,20 @@ export async function dashboardStats(req: AuthRequest, res: Response) {
   weekStart.setUTCDate(weekStart.getUTCDate() - ((weekStart.getUTCDay() + 6) % 7));
   const weekEndExcl = new Date(weekStart);
   weekEndExcl.setUTCDate(weekEndExcl.getUTCDate() + 7);
-  const in30 = new Date(now);
-  in30.setDate(in30.getDate() + 30);
 
   const suScope = relatedServiceUserScopeWhere(req.user);
   const staffScope = relatedStaffScopeWhere(req.user);
   const employeeSiteFilter = isScoped(req.user) ? { OR: staffScopeOr(req.user) } : {};
 
-  const [totalEmployees, pendingTimeOff, weekShifts, todayShifts, todayClock, missedMedRows, trainingRecords, importantSoon, openIncidents] = await Promise.all([
+  const [totalEmployees, pendingTimeOff, weekShifts, todayShifts, todayClock, missedMedRows, complianceRows, openIncidents] = await Promise.all([
     prisma.user.count({ where: { active: true, role: 'EMPLOYEE', ...employeeSiteFilter } }),
     prisma.timeOffRequest.count({ where: { status: 'PENDING', ...staffScope } }),
     prisma.shift.findMany({ where: { date: { gte: weekStart, lt: weekEndExcl }, status: { not: 'CANCELLED' }, ...suScope }, select: { date: true, userId: true } }),
     prisma.shift.findMany({ where: { date: { gte: todayStart, lt: todayEnd }, status: { not: 'CANCELLED' }, ...suScope }, select: { id: true, startTime: true, userId: true, status: true } }),
     prisma.clockRecord.findMany({ where: { clockIn: { gte: todayStart } }, select: { shiftId: true } }),
     prisma.medAdministration.findMany({ where: { status: 'MISSED', scheduledFor: { gte: todayStart, lt: todayEnd }, ...suScope }, select: { serviceUserId: true, scheduledFor: true } }),
-    prisma.training.findMany({
-      where: { expiresAt: { not: null }, user: isScoped(req.user) ? { active: true, OR: staffScopeOr(req.user) } : { active: true } },
-      select: { userId: true, course: true, expiresAt: true },
-      orderBy: { date: 'desc' },
-    }),
-    prisma.importantDate.count({ where: { date: { gte: todayStart, lte: in30 }, ...staffScope } }),
+    // Tile and the Expiring compliance page share one list - see expiringComplianceRows.
+    expiringComplianceRows(req.user),
     // Anything not closed, scoped exactly as the Incidents list scopes it -
     // a scoped manager sees their own clients' incidents plus the ones with
     // no client that they filed themselves, so the number on the dashboard
@@ -809,18 +895,6 @@ export async function dashboardStats(req: AuthRequest, res: Response) {
   // Doses that fell due while the client was in hospital or away on respite
   // are not missed medication - see lib/awayDoses.ts.
   const missedMeds = (await dropAwayDoses(missedMedRows)).length;
-
-  // Training expiring/expired = the LATEST record per (staff, course) whose
-  // expiry has passed or falls within 30 days. Dedupe so superseded history
-  // records (e.g. before an annual refresher) aren't counted.
-  const seenTraining = new Set<string>();
-  let trainingExpiring = 0;
-  for (const r of trainingRecords) {
-    const k = `${r.userId}::${r.course.toLowerCase()}`;
-    if (seenTraining.has(k)) continue;
-    seenTraining.add(k);
-    if (r.expiresAt && r.expiresAt.getTime() <= in30.getTime()) trainingExpiring += 1;
-  }
 
   const shiftsThisWeek = weekShifts.length;
 
@@ -857,7 +931,7 @@ export async function dashboardStats(req: AuthRequest, res: Response) {
     lateCheckins,
     missedMeds,
     openIncidents,
-    expiringCompliance: trainingExpiring + importantSoon,
+    expiringCompliance: complianceRows.length,
     coverage,
   });
 }
