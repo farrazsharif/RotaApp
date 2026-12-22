@@ -553,6 +553,9 @@ export interface ServiceUser {
   // Their visits must happen close to the booked time. A visit can override
   // it, so always read shift.timeCritical ?? this.
   timeCritical?: boolean;
+  // Out of scope for the One Page Profile CQC check, and why.
+  profileExempt?: boolean;
+  profileExemptReason?: string | null;
   financeOpeningBalance?: number;
   careNotes?: string;
   // Blank means not recorded, never "none" - see lib/clientSafety.

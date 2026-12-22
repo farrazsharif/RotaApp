@@ -134,6 +134,8 @@ export default function ServiceUserDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const [askProfileScope, setAskProfileScope] = useState(false);
+  const [profileScopeReason, setProfileScopeReason] = useState('');
   const { isManager } = useAuth();
   const { canAccessSite, can } = usePermissions();
   // Presentation only: two interchangeable layouts for this page. "classic" is
@@ -260,6 +262,18 @@ export default function ServiceUserDetail() {
   const deleteMut = useMutation({
     mutationFn: () => serviceUsersApi.delete(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['service-users'] }); navigate('/service-users'); },
+  });
+
+  // Out of scope for the One Page Profile, with the reason. See the backend's
+  // setProfileScope for why this covers the profile and nothing else.
+  const profileScopeMut = useMutation({
+    mutationFn: (vars: { exempt: boolean; reason?: string }) =>
+      serviceUsersApi.setProfileScope(id, vars.exempt, vars.reason),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['service-user', id] });
+      setAskProfileScope(false);
+      setProfileScopeReason('');
+    },
   });
 
   // Save the care-tasks list (managers). Only this field is sent.
@@ -927,6 +941,57 @@ export default function ServiceUserDetail() {
           );
         })}
       </div>
+
+      {/* A profile is built from observation and history where the person
+          cannot tell you, so this is narrow on purpose: it needs a reason,
+          it is shown on the CQC screen wherever the exclusion is counted,
+          and it does not touch likes & dislikes, which can be observed. */}
+      {su.profileExempt ? (
+        <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
+          <p className="font-medium text-gray-700">Not in scope for a One Page Profile</p>
+          {su.profileExemptReason && <p className="text-gray-500 mt-0.5">{su.profileExemptReason}</p>}
+          {canEditDocs && (
+            <button
+              className="text-blue-600 text-xs hover:underline mt-1.5"
+              disabled={profileScopeMut.isPending}
+              onClick={() => profileScopeMut.mutate({ exempt: false })}
+            >
+              Put back in scope
+            </button>
+          )}
+        </div>
+      ) : canEditDocs && (
+        askProfileScope ? (
+          <div className="mt-3 rounded-lg border border-gray-200 p-3 space-y-2">
+            <label className="label">Why can a profile not be built with them?</label>
+            <input
+              className="input text-sm"
+              value={profileScopeReason}
+              onChange={(e) => setProfileScopeReason(e.target.value)}
+              placeholder="e.g. Unable to communicate a preference, and no family or advocate involved"
+              autoFocus
+            />
+            <p className="text-xs text-gray-500">
+              They come off the CQC count and this reason is shown wherever that happens. Likes &amp; dislikes
+              are still expected &mdash; those can be recorded from what the carers see.
+            </p>
+            <div className="flex gap-2">
+              <button
+                className="btn-primary btn btn-sm"
+                disabled={profileScopeMut.isPending || profileScopeReason.trim().length < 3}
+                onClick={() => profileScopeMut.mutate({ exempt: true, reason: profileScopeReason.trim() })}
+              >
+                Take out of scope
+              </button>
+              <button className="btn-secondary btn btn-sm" onClick={() => { setAskProfileScope(false); setProfileScopeReason(''); }}>Cancel</button>
+            </div>
+          </div>
+        ) : (
+          <button className="text-gray-500 text-xs hover:underline mt-3" onClick={() => setAskProfileScope(true)}>
+            Can&apos;t build a profile with them?
+          </button>
+        )
+      )}
     </Section>
   );
 

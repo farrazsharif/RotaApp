@@ -79,7 +79,7 @@ export async function computeReadiness() {
   // Active caseload (exclude discharged/deceased/inactive) and active care staff.
   const clients = await prisma.serviceUser.findMany({
     where: { active: true, status: { notIn: ['DISCHARGED', 'DECEASED'] } },
-    select: { id: true, firstName: true, lastName: true, careType: true, allergies: true, dnacprStatus: true, status: true },
+    select: { id: true, firstName: true, lastName: true, careType: true, allergies: true, dnacprStatus: true, status: true, profileExempt: true },
     orderBy: [{ lastName: 'asc' }],
   });
   const staff = await prisma.user.findMany({
@@ -511,9 +511,27 @@ export async function computeReadiness() {
       receivingCare),
   ];
 
+  /**
+   * Somebody who cannot contribute to their own profile, with nobody able to
+   * speak for them, can be taken out of scope on their file - and is then
+   * SAID to be, the same way staff out of scope for supervision are. A count
+   * that dropped with no visible reason would be worse than the amber it
+   * replaced.
+   *
+   * Likes and dislikes stay in scope for everyone. Those can be observed, so
+   * there is no one who cannot have them recorded.
+   */
+  const profilePop = clients.filter((c) => !c.profileExempt);
+  const profileOut = clients.length - profilePop.length;
+  const profileNote = profileOut
+    ? ` ${profileOut} client(s) cannot contribute to a profile and are not in scope, with the reason on their file.`
+    : '';
+
   const caring: Check[] = [
     clientCheck('one_page_profile', 'Person-centred profile', 'Treating people as individuals · Reg 9',
-      (c) => !hasType(c.id, 'ONE_PAGE_PROFILE'), false, (n) => n ? `${n} active client(s) have no One-Page Profile.` : 'Every active client has a One-Page Profile.'),
+      (c) => !hasType(c.id, 'ONE_PAGE_PROFILE'), false,
+      (n) => (n ? `${n} active client(s) have no One-Page Profile.` : 'Every active client has a One-Page Profile.') + profileNote,
+      profilePop),
     clientCheck('likes_dislikes', 'Likes & dislikes recorded', 'Independence, choice and control · Reg 9',
       (c) => !likesSet.has(c.id), false, (n) => n ? `${n} active client(s) have no likes & dislikes recorded.` : 'Likes & dislikes recorded for every active client.'),
   ];

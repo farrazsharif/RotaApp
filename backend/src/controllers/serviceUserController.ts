@@ -529,6 +529,48 @@ export async function updateServiceUser(req: AuthRequest, res: Response) {
   res.json(user);
 }
 
+/**
+ * POST /api/service-users/:id/profile-scope - take a client out of the One
+ * Page Profile check, or put them back.
+ *
+ * A one-page profile is not an interview: for somebody who cannot tell you,
+ * it is built from observation, history and what the staff who know them can
+ * say, and an inspector expects MORE of it for that person, not less. So this
+ * is deliberately narrow. It covers the profile only - likes and dislikes can
+ * be observed, and stay in scope - and it will not save without a reason,
+ * which is then printed wherever the exclusion is counted.
+ */
+export async function setProfileScope(req: AuthRequest, res: Response) {
+  if (!(await serviceUserInScope(req.user, req.params.id))) {
+    return res.status(404).json({ error: 'Service user not found' });
+  }
+  const { exempt, reason } = (req.body ?? {}) as Record<string, unknown>;
+  const client = await prisma.serviceUser.findUnique({
+    where: { id: req.params.id },
+    select: { id: true, firstName: true, lastName: true },
+  });
+  if (!client) return res.status(404).json({ error: 'Service user not found' });
+
+  const out = exempt === true;
+  const text = String(reason || '').trim().slice(0, 300);
+  if (out && text.length < 3) {
+    return res.status(400).json({ error: 'A reason is required to take somebody out of scope for the One Page Profile.' });
+  }
+
+  const updated = await prisma.serviceUser.update({
+    where: { id: client.id },
+    data: { profileExempt: out, profileExemptReason: out ? text : null },
+    select: { id: true, profileExempt: true, profileExemptReason: true },
+  });
+  await logAudit(
+    req,
+    out ? 'PROFILE_SCOPE_REMOVED' : 'PROFILE_SCOPE_RESTORED',
+    client.id,
+    out ? `Not in scope for the One Page Profile: ${text}` : 'Back in scope for the One Page Profile.',
+  );
+  res.json(updated);
+}
+
 export async function deleteServiceUser(req: AuthRequest, res: Response) {
   if (!(await serviceUserInScope(req.user, req.params.id))) {
     return res.status(404).json({ error: 'Service user not found' });

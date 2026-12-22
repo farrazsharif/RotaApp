@@ -298,6 +298,14 @@ model ServiceUser {
   // elsewhere after. A visit can override it, so always read
   // shift.timeCritical ?? this, never this alone.
   timeCritical             Boolean   @default(false)
+
+  // Out of scope for the One Page Profile check, with the reason it is.
+  // Some people cannot contribute to their own profile and have nobody who
+  // can speak for them; the alternative to recording that is an amber flag
+  // that never clears and tells a reader nothing. The reason is shown
+  // wherever the exclusion is counted, so the number never drops silently.
+  profileExempt            Boolean   @default(false)
+  profileExemptReason      String?
   financeOpeningBalance    Float     @default(0)
   careNotes                String?
   // Allergies, shown to a carer before they start. Null means NOBODY HAS

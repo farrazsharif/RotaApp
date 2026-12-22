@@ -93,4 +93,8 @@ export const serviceUsersApi = {
   update: (id: string, data: Partial<ServiceUserData>) =>
     api.put<ServiceUser>(`/service-users/${id}`, data).then((r) => r.data),
   delete: (id: string) => api.delete(`/service-users/${id}`).then((r) => r.data),
+  setProfileScope: (id: string, exempt: boolean, reason?: string) =>
+    api.post<{ id: string; profileExempt: boolean; profileExemptReason: string | null }>(
+      `/service-users/${id}/profile-scope`, { exempt, reason },
+    ).then((r) => r.data),
 };
