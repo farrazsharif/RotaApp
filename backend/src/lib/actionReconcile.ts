@@ -67,21 +67,31 @@ const ukDate = (d: Date) =>
   d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' });
 
 /**
- * Closes every open audit-raised action whose finding no longer stands.
+ * Closes every open audit-raised action whose finding no longer stands, and
+ * re-states the ones that remain against who is outstanding TODAY.
+ *
+ * The re-statement matters as much as the closing. A recruitment action is
+ * raised with the names outstanding on the day of the audit, frozen into its
+ * title and detail, and nothing has ever updated them: weeks later the box
+ * still reads "Outstanding for: A, B, C" when B and C have long since been
+ * filed. A manager working that list rings people for paperwork already on
+ * the file - the same wasted round trip this module exists to stop. Nothing
+ * historical is lost by refreshing it, because the audit's own findings keep
+ * the snapshot as it stood; the action is the working copy.
  *
  * `loadChecks` is a thunk rather than a value so that the readiness sweep is
  * only paid for when there is something to reconcile, and so this module does
  * not import cqcController - auditRunner already imports it the other way.
  *
- * Returns how many actions were closed; 0 means the caller's view of the
- * improvement plan is still current.
+ * Returns how many actions changed, closed or re-stated; 0 means the caller's
+ * view of the improvement plan is still current.
  */
 export async function reconcileAuditActions(
   loadChecks: () => Promise<ReadinessCheckLite[]>,
 ): Promise<number> {
   const open = await prisma.improvementAction.findMany({
     where: { status: { in: ['OPEN', 'IN_PROGRESS'] }, source: 'AUDIT', auditId: { not: null } },
-    select: { id: true, title: true, evidence: true },
+    select: { id: true, title: true, detail: true, evidence: true },
   });
   if (open.length === 0) return 0;
 
@@ -91,11 +101,18 @@ export async function reconcileAuditActions(
   // Only load the staff-file picture if an action actually needs it.
   const needsStaffFiles = open.some((a) => STAFF_DOC_TITLE.test(a.title));
   let outstandingDocs: Set<string> | null = null;
+  let outstandingBy: Map<string, string[]> | null = null;
   let configuredDocs: Set<string> | null = null;
   let storedRequirements = false;
   if (needsStaffFiles) {
     const [rows, settings] = await Promise.all([staffFileCompliance(), loadOrgSettings()]);
     outstandingDocs = new Set(rows.flatMap((r) => r.missing));
+    // Grouped the same way buildRecruitmentAudit groups them, so a re-stated
+    // action reads exactly as a freshly raised one would.
+    outstandingBy = new Map();
+    for (const r of rows) {
+      for (const m of r.missing) outstandingBy.set(m, [...(outstandingBy.get(m) ?? []), r.name]);
+    }
     const requirements = parseRequirements(settings.staffFileRequirements);
     configuredDocs = new Set(requirements.map((r) => r.label));
     // parseRequirements falls back to the built-in checklist when nothing is
@@ -108,7 +125,7 @@ export async function reconcileAuditActions(
   }
 
   const today = ukDate(new Date());
-  let closed = 0;
+  let changed = 0;
 
   for (const action of open) {
     let evidence: string | null = null;
@@ -133,6 +150,9 @@ export async function reconcileAuditActions(
       } else if (configuredDocs?.has(item) && outstandingDocs && !outstandingDocs.has(item)) {
         // Still on the checklist, and nobody active is short of it.
         evidence = `Closed automatically on ${today}: no active staff file is missing "${item}".`;
+      } else if (outstandingBy?.has(item)) {
+        // Staying open, so say who it is actually waiting on now.
+        changed += (await restate(action, item, outstandingBy.get(item)!)) ? 1 : 0;
       }
     } else {
       const check = byTitle.get(action.title);
@@ -160,7 +180,7 @@ export async function reconcileAuditActions(
       data: { status: outcome, evidence: finalEvidence, completedAt: new Date(), completedById: null },
     });
     if (count !== 1) continue;
-    closed += 1;
+    changed += 1;
 
     try {
       await prisma.auditLog.create({
@@ -180,5 +200,32 @@ export async function reconcileAuditActions(
     }
   }
 
-  return closed;
+  return changed;
+}
+
+/**
+ * Rewrites a still-open recruitment action to the people outstanding now.
+ *
+ * Written only when something actually differs: this runs on every load of
+ * the improvement plan, and a no-op UPDATE on each one would be a write per
+ * page view. No audit-log entry either - restating today's count is not a
+ * decision anybody made, and logging it every time the number moved would
+ * bury the closures, which are.
+ */
+async function restate(
+  action: { id: string; title: string; detail: string | null },
+  item: string,
+  who: string[],
+): Promise<boolean> {
+  const title = `${item} — ${who.length} staff`;
+  const detail = `Outstanding for: ${who.slice(0, 40).join(', ')}.`;
+  if (action.title === title && action.detail === detail) return false;
+
+  const { count } = await prisma.improvementAction.updateMany({
+    // Status-guarded so this cannot revive an action closed a moment ago by
+    // a concurrent sweep.
+    where: { id: action.id, status: { in: ['OPEN', 'IN_PROGRESS'] } },
+    data: { title, detail },
+  });
+  return count === 1;
 }
