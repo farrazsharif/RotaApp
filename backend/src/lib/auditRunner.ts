@@ -81,6 +81,24 @@ const AREAS: Record<string, { title: string; checks: string[]; sample: string[] 
 
 export const RUNNABLE_AUDITS = Object.keys(AREAS);
 
+/**
+ * Checks that measure a live operational position rather than a body of work.
+ *
+ * Uncovered visits are the clearest case: the check counts visits in the NEXT
+ * seven days, so by the time any action on it fell due those visits have been
+ * and gone and the number describes a different week. There is nothing a
+ * manager can do to it that would ever read as "completed" - which is why the
+ * audit cannot score it either (no population, see the `c.total > 0` branch
+ * below). It belongs on the readiness screen and the rota, where it is acted
+ * on the same day, not in a dated improvement plan where it can only sit and
+ * go overdue.
+ *
+ * Missed doses are deliberately NOT here. Each one is a past event with a
+ * reason somebody has to record, so it is a real action - just not one the
+ * sweep may close on its own (see actionReconcile).
+ */
+const LIVE_MEASURE_CHECKS = new Set(['unassigned_shifts']);
+
 /** A red check is a finding to act on this month; amber is this quarter. */
 const priorityFor = (status: string): 'HIGH' | 'MEDIUM' => (status === 'red' ? 'HIGH' : 'MEDIUM');
 const dueFor = (status: string): number => (status === 'red' ? 7 : 28);
@@ -119,7 +137,7 @@ export async function buildAudit(type: string, now = new Date()): Promise<BuiltA
       lines.push(`${c.title}: ${c.detail}`);
     }
 
-    if (c.status !== 'green') {
+    if (c.status !== 'green' && !LIVE_MEASURE_CHECKS.has(c.id)) {
       actions.push({
         title: c.title,
         detail: `${c.detail}${c.items.length ? ` Records: ${namesOf(c.items)}.` : ''}`,
