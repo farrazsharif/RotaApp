@@ -7,6 +7,7 @@ import { userHasPermission } from '../middleware/permissions';
 import { assessStatements, methodology } from '../lib/statementEngine';
 import { STATEMENTS_BY_KEY, REVIEWABLE_STATUSES } from '../lib/qualityStatements';
 import { dropAwayDoses } from '../lib/awayDoses';
+import { reconcileAuditActions } from '../lib/actionReconcile';
 
 // Each automated check maps to a CQC key question and a quality statement /
 // regulation, so a red/amber flag is defensible in an inspection.
@@ -37,12 +38,38 @@ const now = () => new Date();
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400000);
 const daysAhead = (n: number) => new Date(Date.now() + n * 86400000);
 
-// green = 1, amber = 0.5, red = 0; info excluded. Percentage across a block.
+/**
+ * How much of one check passes, 0..1.
+ *
+ * A flat green/amber/red mark is too blunt where a check runs over a
+ * population: two clients with no one-page profile out of fifty-three is not
+ * half a pass, but that is what it scored, and a block holding only two such
+ * checks then read 50% while 97% of the records were fine. So a check that
+ * measures a population is scored on the share of it that passes.
+ *
+ * Every check still carries the SAME weight, whatever the size of its
+ * population. Weighting by raw record counts instead would let 147 policies
+ * drown out two overdue supervisions, which is the same distortion the other
+ * way round.
+ *
+ * Checks with nothing to take a fraction of - an event tally, or a yes/no
+ * about the service - keep the flat mark. And a flagged check never rounds to
+ * a clean 100%: a red dot beside "100%" reads as a bug, not as nearly there.
+ */
+function completenessOf(c: Check): number {
+  if (c.status === 'green') return 1;
+  if (c.total > 0) return Math.min(Math.max(0, c.total - c.count) / c.total, 0.99);
+  return c.status === 'amber' ? 0.5 : 0;
+}
+
+// Mean completeness across a block; info excluded. Capped at 99 while
+// anything in the block is flagged, for the same reason as above - one client
+// failing out of fifty-three otherwise rounds the whole block back to 100.
 function scoreOf(checks: Check[]): number {
   const scored = checks.filter((c) => c.status !== 'info');
   if (!scored.length) return 100;
-  const pts = scored.reduce((s, c) => s + (c.status === 'green' ? 1 : c.status === 'amber' ? 0.5 : 0), 0);
-  return Math.round((pts / scored.length) * 100);
+  const pct = Math.round((scored.reduce((s, c) => s + completenessOf(c), 0) / scored.length) * 100);
+  return scored.every((c) => c.status === 'green') ? pct : Math.min(pct, 99);
 }
 
 // The readiness sweep itself, with no Express in it, so the CQC dashboard and
@@ -636,7 +663,9 @@ export async function computeReadiness() {
 
   const blocks: Record<string, Check[]> = { safe, effective, caring, responsive, wellled };
   const keyQuestions: KeyQuestionBlock[] = KEY_QUESTIONS.map((kq) => ({ key: kq.key, label: kq.label, checks: blocks[kq.key], score: scoreOf(blocks[kq.key]) }));
-  const overallScore = Math.round(keyQuestions.reduce((s, k) => s + k.score, 0) / keyQuestions.length);
+  const allScored = keyQuestions.flatMap((k) => k.checks).filter((c) => c.status !== 'info');
+  const overallRaw = Math.round(keyQuestions.reduce((s, k) => s + k.score, 0) / keyQuestions.length);
+  const overallScore = allScored.every((c) => c.status === 'green') ? overallRaw : Math.min(overallRaw, 99);
 
   // Manual self-assessment (stored per company).
   const settings = await prisma.orgSettings.findFirst();
@@ -647,7 +676,20 @@ export async function computeReadiness() {
 }
 
 export async function getReadiness(_req: AuthRequest, res: Response) {
-  res.json(await computeReadiness());
+  const readiness = await computeReadiness();
+  // Anything the service has already put right closes itself here, so the
+  // manager is never asked to tick off work the records show finished. Only
+  // recompute when something actually closed - otherwise the improvement
+  // actions tile would report the count from a moment ago.
+  // Express 4 does not catch an async throw, and the page has no error state,
+  // so a failure here would spin forever. Reporting beats reconciling.
+  let closed = 0;
+  try {
+    closed = await reconcileAuditActions(async () => readiness.keyQuestions.flatMap((k) => k.checks));
+  } catch (err) {
+    console.error('Improvement-action reconcile failed:', err);
+  }
+  res.json(closed ? await computeReadiness() : readiness);
 }
 
 /**

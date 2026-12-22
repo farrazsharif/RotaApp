@@ -3,6 +3,8 @@ import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { logAudit } from '../lib/audit';
 import { buildAudit, RUNNABLE_AUDITS } from '../lib/auditRunner';
+import { reconcileAuditActions } from '../lib/actionReconcile';
+import { computeReadiness } from './cqcController';
 
 // Care audits and the service improvement plan (Reg 17).
 //
@@ -310,6 +312,16 @@ export async function deleteAudit(req: AuthRequest, res: Response) {
 
 // GET /api/governance/actions
 export async function listActions(req: AuthRequest, res: Response) {
+  // Close what the service has already fixed before listing. The readiness
+  // sweep is only run if there is an audit-raised action open to reconcile,
+  // so a plan of hand-written actions costs nothing extra.
+  // Never at the cost of the list itself - see the note in getReadiness.
+  try {
+    await reconcileAuditActions(async () => (await computeReadiness()).keyQuestions.flatMap((k) => k.checks));
+  } catch (err) {
+    console.error('Improvement-action reconcile failed:', err);
+  }
+
   const where: Record<string, unknown> = {};
   const status = String(req.query.status || '');
   if (ACTION_STATUSES.includes(status)) where.status = status;

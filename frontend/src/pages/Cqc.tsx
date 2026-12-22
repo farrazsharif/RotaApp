@@ -17,6 +17,10 @@ export default function Cqc() {
   // Same engine the statements section renders, so the report agrees with it.
   const { data: statements } = useQuery({ queryKey: ['cqc-statements'], queryFn: cqcApi.statements });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // The page opens on the work. Forty passing checks are reassurance, not
+  // something to do, and listing them alongside buried the handful that were
+  // not passing - the manager had to read the whole page to find them.
+  const [showAll, setShowAll] = useState(false);
 
   function printReport() {
     if (!data) return;
@@ -79,6 +83,9 @@ export default function Cqc() {
     return <div className="flex justify-center py-20"><div className="animate-spin h-8 w-8 border-b-2 border-blue-600 rounded-full" /></div>;
   }
 
+  const allChecks = data.keyQuestions.flatMap((k) => k.checks);
+  const flagged = allChecks.filter((c) => c.status === 'red' || c.status === 'amber').length;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -105,12 +112,47 @@ export default function Cqc() {
         ))}
       </div>
 
+      {/* Everything, or only what needs doing. The printed report is unaffected
+          either way - an inspector wants the passing checks too. */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden">
+          <button
+            type="button"
+            className={`px-3 py-1.5 text-sm font-medium ${!showAll ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+            onClick={() => setShowAll(false)}
+          >
+            Needs attention ({flagged})
+          </button>
+          <button
+            type="button"
+            className={`px-3 py-1.5 text-sm font-medium border-l border-gray-300 ${showAll ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+            onClick={() => setShowAll(true)}
+          >
+            All checks ({allChecks.length})
+          </button>
+        </div>
+        {!showAll && flagged > 0 && (
+          <p className="text-sm text-gray-500">{allChecks.length - flagged} passing, hidden.</p>
+        )}
+      </div>
+
+      {!showAll && flagged === 0 && (
+        <div className="card text-center py-12">
+          <p className="text-4xl mb-3">✅</p>
+          <p className="font-medium text-gray-800">Nothing flagged.</p>
+          <p className="text-sm text-gray-500 mt-1">All {allChecks.length} checks are passing.</p>
+        </div>
+      )}
+
       {/* Checks per key question */}
-      {data.keyQuestions.map((kq: KeyQuestionBlock) => (
+      {data.keyQuestions.map((kq: KeyQuestionBlock) => {
+        const shown = showAll ? kq.checks : kq.checks.filter((c) => c.status === 'red' || c.status === 'amber');
+        if (shown.length === 0) return null;
+        return (
         <div key={kq.key} className="card">
           <h2 className="font-semibold text-gray-900 mb-3">{kq.label}</h2>
           <div className="space-y-2">
-            {kq.checks.map((c) => (
+            {shown.map((c) => (
               <div key={c.id} className="border-b last:border-0 pb-2 last:pb-0">
                 <div className="flex items-start gap-3">
                   <span className={`mt-1.5 h-2.5 w-2.5 rounded-full shrink-0 ${dot(c.status)}`} />
@@ -142,7 +184,8 @@ export default function Cqc() {
             ))}
           </div>
         </div>
-      ))}
+        );
+      })}
 
       <CqcStatements />
 
