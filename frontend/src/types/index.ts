@@ -556,6 +556,8 @@ export interface ServiceUser {
   // Out of scope for the One Page Profile CQC check, and why.
   profileExempt?: boolean;
   profileExemptReason?: string | null;
+  likesExempt?: boolean;
+  likesExemptReason?: string | null;
   financeOpeningBalance?: number;
   careNotes?: string;
   // Blank means not recorded, never "none" - see lib/clientSafety.

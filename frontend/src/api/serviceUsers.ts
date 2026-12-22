@@ -97,4 +97,8 @@ export const serviceUsersApi = {
     api.post<{ id: string; profileExempt: boolean; profileExemptReason: string | null }>(
       `/service-users/${id}/profile-scope`, { exempt, reason },
     ).then((r) => r.data),
+  setLikesScope: (id: string, exempt: boolean, reason?: string) =>
+    api.post<{ id: string; likesExempt: boolean; likesExemptReason: string | null }>(
+      `/service-users/${id}/likes-scope`, { exempt, reason },
+    ).then((r) => r.data),
 };

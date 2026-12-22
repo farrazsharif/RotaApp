@@ -13,6 +13,8 @@ export async function ensureServiceUserColumns(prisma: any): Promise<void> {
   // Out of scope for the One Page Profile check (see schema.prisma).
   await prisma.$executeRawUnsafe(`ALTER TABLE "ServiceUser" ADD COLUMN IF NOT EXISTS "profileExempt" BOOLEAN NOT NULL DEFAULT false`);
   await prisma.$executeRawUnsafe(`ALTER TABLE "ServiceUser" ADD COLUMN IF NOT EXISTS "profileExemptReason" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE "ServiceUser" ADD COLUMN IF NOT EXISTS "likesExempt" BOOLEAN NOT NULL DEFAULT false`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE "ServiceUser" ADD COLUMN IF NOT EXISTS "likesExemptReason" TEXT`);
   // Flag marking an open-ended recurring series for the permanent top-up job.
   await prisma.$executeRawUnsafe(`ALTER TABLE "Shift" ADD COLUMN IF NOT EXISTS "seriesPermanent" BOOLEAN NOT NULL DEFAULT false`);
   // Does the carer administer medication on this visit? Off for personal-care-

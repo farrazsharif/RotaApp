@@ -530,46 +530,73 @@ export async function updateServiceUser(req: AuthRequest, res: Response) {
 }
 
 /**
- * POST /api/service-users/:id/profile-scope - take a client out of the One
- * Page Profile check, or put them back.
+ * Taking a client out of scope for one of the person-centred records.
  *
- * A one-page profile is not an interview: for somebody who cannot tell you,
+ * A one page profile is not an interview: for somebody who cannot tell you,
  * it is built from observation, history and what the staff who know them can
- * say, and an inspector expects MORE of it for that person, not less. So this
- * is deliberately narrow. It covers the profile only - likes and dislikes can
- * be observed, and stay in scope - and it will not save without a reason,
- * which is then printed wherever the exclusion is counted.
+ * say, and an inspector expects MORE of that for them, not less. The same
+ * goes for likes and dislikes, which carers can usually see for themselves.
+ *
+ * So neither of these saves without a reason, and the reason is printed on
+ * the CQC screen beside the count. The two are separate decisions, because
+ * someone unable to describe what matters to them may still have likes a
+ * carer can observe - one tick clearing both would record a judgement that
+ * nobody actually made.
  */
-export async function setProfileScope(req: AuthRequest, res: Response) {
-  if (!(await serviceUserInScope(req.user, req.params.id))) {
-    return res.status(404).json({ error: 'Service user not found' });
-  }
-  const { exempt, reason } = (req.body ?? {}) as Record<string, unknown>;
-  const client = await prisma.serviceUser.findUnique({
-    where: { id: req.params.id },
-    select: { id: true, firstName: true, lastName: true },
-  });
-  if (!client) return res.status(404).json({ error: 'Service user not found' });
+const RECORD_SCOPES = {
+  profile: {
+    label: 'the One Page Profile',
+    flag: 'profileExempt' as const,
+    reason: 'profileExemptReason' as const,
+    removed: 'PROFILE_SCOPE_REMOVED',
+    restored: 'PROFILE_SCOPE_RESTORED',
+  },
+  likes: {
+    label: 'likes & dislikes',
+    flag: 'likesExempt' as const,
+    reason: 'likesExemptReason' as const,
+    removed: 'LIKES_SCOPE_REMOVED',
+    restored: 'LIKES_SCOPE_RESTORED',
+  },
+};
 
-  const out = exempt === true;
-  const text = String(reason || '').trim().slice(0, 300);
-  if (out && text.length < 3) {
-    return res.status(400).json({ error: 'A reason is required to take somebody out of scope for the One Page Profile.' });
-  }
+/** POST /api/service-users/:id/profile-scope | /:id/likes-scope */
+function setRecordScope(kind: keyof typeof RECORD_SCOPES) {
+  const scope = RECORD_SCOPES[kind];
+  return async function handler(req: AuthRequest, res: Response) {
+    if (!(await serviceUserInScope(req.user, req.params.id))) {
+      return res.status(404).json({ error: 'Service user not found' });
+    }
+    const { exempt, reason } = (req.body ?? {}) as Record<string, unknown>;
+    const client = await prisma.serviceUser.findUnique({
+      where: { id: req.params.id },
+      select: { id: true },
+    });
+    if (!client) return res.status(404).json({ error: 'Service user not found' });
 
-  const updated = await prisma.serviceUser.update({
-    where: { id: client.id },
-    data: { profileExempt: out, profileExemptReason: out ? text : null },
-    select: { id: true, profileExempt: true, profileExemptReason: true },
-  });
-  await logAudit(
-    req,
-    out ? 'PROFILE_SCOPE_REMOVED' : 'PROFILE_SCOPE_RESTORED',
-    client.id,
-    out ? `Not in scope for the One Page Profile: ${text}` : 'Back in scope for the One Page Profile.',
-  );
-  res.json(updated);
+    const out = exempt === true;
+    const text = String(reason || '').trim().slice(0, 300);
+    if (out && text.length < 3) {
+      return res.status(400).json({ error: `A reason is required to take somebody out of scope for ${scope.label}.` });
+    }
+
+    const updated = await prisma.serviceUser.update({
+      where: { id: client.id },
+      data: { [scope.flag]: out, [scope.reason]: out ? text : null },
+      select: { id: true, [scope.flag]: true, [scope.reason]: true },
+    });
+    await logAudit(
+      req,
+      out ? scope.removed : scope.restored,
+      client.id,
+      out ? `Not in scope for ${scope.label}: ${text}` : `Back in scope for ${scope.label}.`,
+    );
+    res.json(updated);
+  };
 }
+
+export const setProfileScope = setRecordScope('profile');
+export const setLikesScope = setRecordScope('likes');
 
 export async function deleteServiceUser(req: AuthRequest, res: Response) {
   if (!(await serviceUserInScope(req.user, req.params.id))) {

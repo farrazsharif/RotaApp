@@ -306,6 +306,14 @@ model ServiceUser {
   // wherever the exclusion is counted, so the number never drops silently.
   profileExempt            Boolean   @default(false)
   profileExemptReason      String?
+
+  // The same, for likes and dislikes. Kept separate from profileExempt on
+  // purpose: somebody who cannot describe what matters to them may still
+  // have likes a carer can see, and one tick silently clearing both would
+  // hide a decision that was never actually taken.
+  likesExempt              Boolean   @default(false)
+  likesExemptReason        String?
+
   financeOpeningBalance    Float     @default(0)
   careNotes                String?
   // Allergies, shown to a carer before they start. Null means NOBODY HAS

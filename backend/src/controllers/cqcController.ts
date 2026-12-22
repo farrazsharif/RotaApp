@@ -79,7 +79,7 @@ export async function computeReadiness() {
   // Active caseload (exclude discharged/deceased/inactive) and active care staff.
   const clients = await prisma.serviceUser.findMany({
     where: { active: true, status: { notIn: ['DISCHARGED', 'DECEASED'] } },
-    select: { id: true, firstName: true, lastName: true, careType: true, allergies: true, dnacprStatus: true, status: true, profileExempt: true },
+    select: { id: true, firstName: true, lastName: true, careType: true, allergies: true, dnacprStatus: true, status: true, profileExempt: true, likesExempt: true },
     orderBy: [{ lastName: 'asc' }],
   });
   const staff = await prisma.user.findMany({
@@ -518,14 +518,18 @@ export async function computeReadiness() {
    * that dropped with no visible reason would be worse than the amber it
    * replaced.
    *
-   * Likes and dislikes stay in scope for everyone. Those can be observed, so
-   * there is no one who cannot have them recorded.
+   * Likes and dislikes work the same way but are a SEPARATE decision: a
+   * carer can usually see what someone enjoys without being told, so being
+   * out of scope for a profile does not take you out of scope for these.
    */
+  const outNote = (n: number, what: string) =>
+    n ? ` ${n} client(s) are not in scope for ${what}, with the reason on their file.` : '';
+
   const profilePop = clients.filter((c) => !c.profileExempt);
-  const profileOut = clients.length - profilePop.length;
-  const profileNote = profileOut
-    ? ` ${profileOut} client(s) cannot contribute to a profile and are not in scope, with the reason on their file.`
-    : '';
+  const profileNote = outNote(clients.length - profilePop.length, 'a profile');
+
+  const likesPop = clients.filter((c) => !c.likesExempt);
+  const likesNote = outNote(clients.length - likesPop.length, 'likes & dislikes');
 
   const caring: Check[] = [
     clientCheck('one_page_profile', 'Person-centred profile', 'Treating people as individuals · Reg 9',
@@ -533,7 +537,9 @@ export async function computeReadiness() {
       (n) => (n ? `${n} active client(s) have no One-Page Profile.` : 'Every active client has a One-Page Profile.') + profileNote,
       profilePop),
     clientCheck('likes_dislikes', 'Likes & dislikes recorded', 'Independence, choice and control · Reg 9',
-      (c) => !likesSet.has(c.id), false, (n) => n ? `${n} active client(s) have no likes & dislikes recorded.` : 'Likes & dislikes recorded for every active client.'),
+      (c) => !likesSet.has(c.id), false,
+      (n) => (n ? `${n} active client(s) have no likes & dislikes recorded.` : 'Likes & dislikes recorded for every active client.') + likesNote,
+      likesPop),
   ];
 
   const responsive: Check[] = [

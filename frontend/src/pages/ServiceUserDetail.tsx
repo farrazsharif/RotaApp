@@ -130,12 +130,95 @@ function Field({ label, value }: { label: string; value?: string | null }) {
   );
 }
 
+/**
+ * Taking a client out of scope for one of the person-centred records.
+ *
+ * These records are meant to be built from observation and history where the
+ * person cannot tell you, and an inspector expects MORE of that for them, not
+ * less. So the control is deliberately a question rather than a tick: it asks
+ * why it is not possible, it will not save without an answer, and the answer
+ * is shown both here and on the CQC screen beside the count. A number that
+ * fell with nothing visible behind it would be worse than the amber it
+ * replaced.
+ */
+function RecordScope({
+  exempt, reason, canEdit, pending, outLabel, askLabel, prompt, placeholder, helper, onSet,
+}: {
+  exempt: boolean;
+  reason?: string | null;
+  canEdit: boolean;
+  pending: boolean;
+  outLabel: string;
+  askLabel: string;
+  prompt: string;
+  placeholder: string;
+  helper: string;
+  onSet: (exempt: boolean, reason?: string) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [text, setText] = useState('');
+
+  if (exempt) {
+    return (
+      <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
+        <p className="font-medium text-gray-700">{outLabel}</p>
+        {reason && <p className="text-gray-500 mt-0.5">{reason}</p>}
+        {canEdit && (
+          <button
+            className="text-blue-600 text-xs hover:underline mt-1.5"
+            disabled={pending}
+            onClick={() => onSet(false)}
+          >
+            Put back in scope
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (!canEdit) return null;
+  if (!asking) {
+    return (
+      <button className="text-gray-500 text-xs hover:underline mt-3" onClick={() => setAsking(true)}>
+        {askLabel}
+      </button>
+    );
+  }
+  return (
+    <div className="mt-3 rounded-lg border border-gray-200 p-3 space-y-2">
+      <label className="label">{prompt}</label>
+      <input
+        className="input text-sm"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={placeholder}
+        autoFocus
+      />
+      <p className="text-xs text-gray-500">
+        They come off the CQC count and this reason is shown wherever that happens. {helper}
+      </p>
+      <div className="flex gap-2">
+        <button
+          className="btn-primary btn btn-sm"
+          disabled={pending || text.trim().length < 3}
+          onClick={() => onSet(true, text.trim())}
+        >
+          Take out of scope
+        </button>
+        <button
+          className="btn-secondary btn btn-sm"
+          onClick={() => { setAsking(false); setText(''); }}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function ServiceUserDetail() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [askProfileScope, setAskProfileScope] = useState(false);
-  const [profileScopeReason, setProfileScopeReason] = useState('');
   const { isManager } = useAuth();
   const { canAccessSite, can } = usePermissions();
   // Presentation only: two interchangeable layouts for this page. "classic" is
@@ -264,16 +347,16 @@ export default function ServiceUserDetail() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['service-users'] }); navigate('/service-users'); },
   });
 
-  // Out of scope for the One Page Profile, with the reason. See the backend's
-  // setProfileScope for why this covers the profile and nothing else.
+  // Out of scope for a person-centred record, with the reason. Two separate
+  // decisions - see setRecordScope in the backend for why.
+  const refreshClient = () => qc.invalidateQueries({ queryKey: ['service-user', id] });
   const profileScopeMut = useMutation({
-    mutationFn: (vars: { exempt: boolean; reason?: string }) =>
-      serviceUsersApi.setProfileScope(id, vars.exempt, vars.reason),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['service-user', id] });
-      setAskProfileScope(false);
-      setProfileScopeReason('');
-    },
+    mutationFn: (v: { exempt: boolean; reason?: string }) => serviceUsersApi.setProfileScope(id, v.exempt, v.reason),
+    onSuccess: refreshClient,
+  });
+  const likesScopeMut = useMutation({
+    mutationFn: (v: { exempt: boolean; reason?: string }) => serviceUsersApi.setLikesScope(id, v.exempt, v.reason),
+    onSuccess: refreshClient,
   });
 
   // Save the care-tasks list (managers). Only this field is sent.
@@ -791,6 +874,19 @@ export default function ServiceUserDetail() {
           </div>
         );
       })()}
+
+      <RecordScope
+        exempt={!!su.likesExempt}
+        reason={su.likesExemptReason}
+        canEdit={canEditDocs}
+        pending={likesScopeMut.isPending}
+        outLabel="Not in scope for likes & dislikes"
+        askLabel="Can't record likes & dislikes for them?"
+        prompt="Why can likes & dislikes not be recorded?"
+        placeholder="e.g. No preference can be observed or reported, and no family or advocate involved"
+        helper="The One Page Profile is a separate decision — this does not cover it."
+        onSet={(exempt, reason) => likesScopeMut.mutate({ exempt, reason })}
+      />
     </Section>
   );
 
@@ -942,56 +1038,18 @@ export default function ServiceUserDetail() {
         })}
       </div>
 
-      {/* A profile is built from observation and history where the person
-          cannot tell you, so this is narrow on purpose: it needs a reason,
-          it is shown on the CQC screen wherever the exclusion is counted,
-          and it does not touch likes & dislikes, which can be observed. */}
-      {su.profileExempt ? (
-        <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
-          <p className="font-medium text-gray-700">Not in scope for a One Page Profile</p>
-          {su.profileExemptReason && <p className="text-gray-500 mt-0.5">{su.profileExemptReason}</p>}
-          {canEditDocs && (
-            <button
-              className="text-blue-600 text-xs hover:underline mt-1.5"
-              disabled={profileScopeMut.isPending}
-              onClick={() => profileScopeMut.mutate({ exempt: false })}
-            >
-              Put back in scope
-            </button>
-          )}
-        </div>
-      ) : canEditDocs && (
-        askProfileScope ? (
-          <div className="mt-3 rounded-lg border border-gray-200 p-3 space-y-2">
-            <label className="label">Why can a profile not be built with them?</label>
-            <input
-              className="input text-sm"
-              value={profileScopeReason}
-              onChange={(e) => setProfileScopeReason(e.target.value)}
-              placeholder="e.g. Unable to communicate a preference, and no family or advocate involved"
-              autoFocus
-            />
-            <p className="text-xs text-gray-500">
-              They come off the CQC count and this reason is shown wherever that happens. Likes &amp; dislikes
-              are still expected &mdash; those can be recorded from what the carers see.
-            </p>
-            <div className="flex gap-2">
-              <button
-                className="btn-primary btn btn-sm"
-                disabled={profileScopeMut.isPending || profileScopeReason.trim().length < 3}
-                onClick={() => profileScopeMut.mutate({ exempt: true, reason: profileScopeReason.trim() })}
-              >
-                Take out of scope
-              </button>
-              <button className="btn-secondary btn btn-sm" onClick={() => { setAskProfileScope(false); setProfileScopeReason(''); }}>Cancel</button>
-            </div>
-          </div>
-        ) : (
-          <button className="text-gray-500 text-xs hover:underline mt-3" onClick={() => setAskProfileScope(true)}>
-            Can&apos;t build a profile with them?
-          </button>
-        )
-      )}
+      <RecordScope
+        exempt={!!su.profileExempt}
+        reason={su.profileExemptReason}
+        canEdit={canEditDocs}
+        pending={profileScopeMut.isPending}
+        outLabel="Not in scope for a One Page Profile"
+        askLabel="Can't build a profile with them?"
+        prompt="Why can a profile not be built with them?"
+        placeholder="e.g. Unable to communicate a preference, and no family or advocate involved"
+        helper="Likes & dislikes are a separate decision — taking them out of scope here does not cover those."
+        onSet={(exempt, reason) => profileScopeMut.mutate({ exempt, reason })}
+      />
     </Section>
   );
 
