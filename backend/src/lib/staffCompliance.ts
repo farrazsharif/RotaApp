@@ -176,8 +176,8 @@ export const DEFAULT_REQUIREMENTS: Requirement[] = [
     hint: 'Upload the signed contract of employment in Documents.' },
   { id: 'training', label: 'Qualifications / training', type: 'training', required: true, appliesTo: 'ALL', tab: 'Training',
     hint: 'Add a training record, or upload a training certificate in Documents.' },
-  { id: 'fitForWork', label: 'Fit for work declaration', type: 'fitForWork', required: true, appliesTo: 'ALL', tab: 'Fit for Work',
-    hint: 'Complete and sign the Fit for Work declaration, or upload the signed form.' },
+  { id: 'fitForWork', label: 'Fit for work declaration', type: 'fitForWork', required: true, appliesTo: 'ALL', tab: 'Documents',
+    hint: 'Upload the signed Fit for Work declaration from the application pack, filed under Fit for Work.' },
   { id: 'emergencyContact', label: 'Emergency contact', type: 'emergencyContact', required: true, appliesTo: 'ALL', tab: 'Documents',
     hint: 'Upload the signed next-of-kin / emergency contact form in Documents.' },
   // Standard onboarding documents (apply to every staff member).
@@ -232,6 +232,9 @@ function satisfied(req: Requirement, i: ComplianceInput): boolean {
     case 'rightToWork': return !!i.rightToWorkCheckedAt || docCount(i, 'Right to Work') > 0;
     case 'contract': return docCount(i, 'Contract') > 0;
     case 'training': return i.trainingCount > 0 || docCount(i, 'Training Certificate') > 0;
+    // The on-screen declaration was removed - the form is paper, in the
+    // application pack, and gets scanned into Documents. Old signed blobs
+    // are still honoured so nobody who completed one flips to incomplete.
     case 'fitForWork': return fitForWorkSigned(i.fitForWork) || docCount(i, 'Fit for Work') > 0;
     // The office keeps this on paper, so the signed form uploaded under the
     // Emergency Contact category satisfies it. A name recorded on the old

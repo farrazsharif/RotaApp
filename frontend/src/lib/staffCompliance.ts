@@ -116,8 +116,8 @@ export const DEFAULT_REQUIREMENTS: Requirement[] = [
     hint: 'Upload the signed contract of employment in Documents.' },
   { id: 'training', label: 'Qualifications / training', type: 'training', required: true, appliesTo: 'ALL', tab: 'Training',
     hint: 'Add a training record, or upload a training certificate in Documents.' },
-  { id: 'fitForWork', label: 'Fit for work declaration', type: 'fitForWork', required: true, appliesTo: 'ALL', tab: 'Fit for Work',
-    hint: 'Complete and sign the Fit for Work declaration, or upload the signed form.' },
+  { id: 'fitForWork', label: 'Fit for work declaration', type: 'fitForWork', required: true, appliesTo: 'ALL', tab: 'Documents',
+    hint: 'Upload the signed Fit for Work declaration from the application pack, filed under Fit for Work.' },
   { id: 'emergencyContact', label: 'Emergency contact', type: 'emergencyContact', required: true, appliesTo: 'ALL', tab: 'Documents',
     hint: 'Upload the signed next-of-kin / emergency contact form in Documents.' },
   // Standard onboarding documents (apply to every staff member).
