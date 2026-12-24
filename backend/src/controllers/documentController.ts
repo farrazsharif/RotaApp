@@ -38,7 +38,23 @@ async function ownerInScope(req: AuthRequest, ownerType: OwnerType, ownerId: str
     : staffInScope(req.user!, ownerId);
 }
 
-// Whether the caller may add/remove documents for this owner type.
+// Whether the caller may see or change documents for this owner type.
+//
+// Reads are gated on the same capability as writes, deliberately. Until this
+// change `ownerInScope` was the ONLY check on reading, and it returns true
+// outright for anyone who is not site-scoped - which is every carer, by
+// design, and every family member, who has no sites. So any logged-in account
+// in the company could list and download any client's folder (safeguarding,
+// DoLS, funding) and any colleague's file (DBS certificates, passports).
+//
+// There is no separate "view" capability to gate on, so the manage key is the
+// narrowest honest answer available today.
+//
+// This shuts carers out of the route completely rather than narrowing it.
+// Nothing in the carer app or family portal calls it, so nobody loses a screen.
+// When carers are meant to see a document it should come from a separate
+// reader that returns only what the office has deliberately shared, and only
+// for clients they are actually booked to visit - not from widening this.
 async function canManage(req: AuthRequest, ownerType: OwnerType): Promise<boolean> {
   const key = manageKeyFor(ownerType);
   if (req.user!.customPermissions) return req.user!.customPermissions.includes(key);
@@ -64,6 +80,9 @@ export async function listDocuments(req: AuthRequest, res: Response) {
   }
   if (!(await ownerInScope(req, ownerType, ownerId))) {
     return res.status(404).json({ error: 'Not found' });
+  }
+  if (!(await canManage(req, ownerType))) {
+    return res.status(403).json({ error: 'Insufficient permissions' });
   }
   const documents = await prisma.document.findMany({
     where: { ownerType, ownerId },
@@ -146,6 +165,9 @@ export async function downloadDocument(req: AuthRequest, res: Response) {
   if (!doc) return res.status(404).json({ error: 'Not found' });
   if (!(await ownerInScope(req, doc.ownerType as OwnerType, doc.ownerId))) {
     return res.status(404).json({ error: 'Not found' });
+  }
+  if (!(await canManage(req, doc.ownerType as OwnerType))) {
+    return res.status(403).json({ error: 'Insufficient permissions' });
   }
   if (!storageConfigured()) {
     return res.status(503).json({ error: 'Document storage is not set up yet.' });
