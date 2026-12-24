@@ -15,6 +15,15 @@ body {
   font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
 }
 
+/* Inside the native app only (the class is set in main.tsx). index.html already
+   carries viewport-fit=cover, so without this the top of the page would sit
+   under the status bar and the notch. The website never gets the class, so its
+   layout is untouched. */
+html.native body {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 input, select, textarea, button {
   font-family: inherit;
 }

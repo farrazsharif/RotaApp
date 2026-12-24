@@ -271,3 +271,166 @@ workflows:
     artifacts:
       - carer-app/android/app/build/outputs/bundle/**/*.aab
       - carer-app/android/app/build/outputs/**/mapping.txt
+
+  # ---------------------------------------------------------------------------
+  # Caremid Family — iOS. The family app wraps family-portal/ the same way the
+  # carer workflow wraps carer-app/.
+  #
+  # One-time setup, same as the carer app:
+  #   1. Create the app record in App Store Connect (bundle id
+  #      uk.co.caremid.family) BEFORE the first run — fetch-signing-files
+  #      cannot create a profile for a bundle id Apple has never seen.
+  #   2. Run this workflow.
+  #
+  # The ios_signing group and the CaremidASC integration are shared with the
+  # carer workflows and must not be changed here. See the long note in the
+  # signing step below for why there is exactly one key.
+  family-ios:
+    name: Caremid Family — iOS
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: CaremidASC
+    environment:
+      groups:
+        # Holds CERT_PRIVATE_KEY: the one persistent signing key, shared with
+        # the carer and Solutions apps on the same Apple account.
+        - ios_signing
+      vars:
+        BUNDLE_ID: "uk.co.caremid.family"
+        XCODE_WORKSPACE: "family-portal/ios/App/App.xcworkspace"
+        XCODE_SCHEME: "App"
+        MARKETING_VERSION: "1.0.0"
+      node: 22
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install web dependencies & build
+        script: |
+          cd family-portal
+          npm ci
+          npm run build
+      - name: Sync the iOS project
+        script: |
+          cd family-portal
+          # The iOS project is COMMITTED, so only sync — never `cap add ios`,
+          # which would overwrite it.
+          npx cap sync ios
+          echo "--- family-portal/ios/App contents ---"
+          ls -la ios/App || true
+      - name: Add Info.plist keys (export compliance)
+        script: |
+          PLIST="family-portal/ios/App/App/Info.plist"
+          # No camera or photo-library keys here: unlike the carer app, the
+          # family app takes no photos. Declaring a permission it never asks
+          # for is a review question waiting to be asked.
+          #
+          # The app only uses standard HTTPS/TLS (exempt encryption), so declare
+          # no non-exempt encryption. This auto-answers the App Store Connect
+          # export-compliance question on every build (no "Missing Compliance").
+          /usr/libexec/PlistBuddy -c "Delete :ITSAppUsesNonExemptEncryption" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+      - name: Set version & build number
+        script: |
+          cd family-portal/ios/App
+          agvtool new-marketing-version "$MARKETING_VERSION"
+          agvtool new-version -all "$BUILD_NUMBER"
+      - name: Install CocoaPods (if the project uses them)
+        script: |
+          cd family-portal/ios/App
+          # Capacitor 8 generates a Swift Package Manager project (no Podfile);
+          # only run pod install when a CocoaPods Podfile is actually present.
+          if [ -f Podfile ]; then
+            pod install
+          else
+            echo "No Podfile — Capacitor iOS project uses Swift Package Manager; skipping pod install."
+          fi
+      - name: Set up code signing (automatic, via API key)
+        script: |
+          keychain initialize
+          # ONE PERSISTENT SIGNING KEY, shared with the carer and Solutions
+          # apps on the same Apple account. Generating a key per run mints a
+          # fresh distribution certificate, Apple caps those at two, and making
+          # room revokes the others — which invalidates any build signed with
+          # them that has not yet been through review (ITMS-90035). Reusing one
+          # key means nothing is ever revoked and the apps stop invalidating
+          # each other. This block is deliberately identical to the carer one.
+          set -e
+          if [ -z "$CERT_PRIVATE_KEY" ]; then
+            echo "ERROR: CERT_PRIVATE_KEY is not set."
+            echo "Add it as a secure variable in the ios_signing group in Codemagic."
+            exit 1
+          fi
+          # The key can arrive in any of three shapes and all of them are
+          # accepted, because a multi-line PEM does not survive a CI variable
+          # reliably: a PEM, base64 of a PEM, or base64 of the DER.
+          echo "Variable: ${#CERT_PRIVATE_KEY} chars, starts $(printf %.20s "$CERT_PRIVATE_KEY")"
+          case "$CERT_PRIVATE_KEY" in
+            *BEGIN*) printf '%s\n' "$CERT_PRIVATE_KEY" > /tmp/cert_in ;;
+            *)       printf '%s' "$CERT_PRIVATE_KEY" | base64 --decode > /tmp/cert_in ;;
+          esac
+          # openssl pkey rewrites whatever that is as clean PEM, which is the
+          # only form the App Store Connect CLI accepts.
+          if ! openssl pkey -in /tmp/cert_in -out /tmp/cert_key.pem 2>/dev/null; then
+            openssl pkey -inform DER -in /tmp/cert_in -out /tmp/cert_key.pem 2>/dev/null || true
+          fi
+          rm -f /tmp/cert_in
+          chmod 600 /tmp/cert_key.pem 2>/dev/null || true
+          if ! head -1 /tmp/cert_key.pem 2>/dev/null | grep -q "BEGIN"; then
+            echo "ERROR: CERT_PRIVATE_KEY did not yield a usable private key."
+            echo "Store it as the base64 of the .pem file, on one line, no quotes."
+            exit 1
+          fi
+          echo "Signing key: $(wc -c < /tmp/cert_key.pem | tr -d ' ') bytes, $(head -1 /tmp/cert_key.pem)"
+          CERTIFICATE_PRIVATE_KEY=$(cat /tmp/cert_key.pem)
+          export CERTIFICATE_PRIVATE_KEY
+          rm -f /tmp/cert_key.pem
+          # With a key that already has a certificate, this fetches it rather
+          # than creating another. One bundle id only: the family app has no
+          # widget extension, so there is no second profile to fetch.
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --create
+          keychain add-certificates
+          # Apply the fetched profiles to this specific project (Capacitor 8 SPM).
+          xcode-project use-profiles --project "family-portal/ios/App/App.xcodeproj"
+      - name: Build the IPA
+        script: |
+          cd family-portal
+          # Use the workspace when CocoaPods generated one; otherwise build the
+          # plain Xcode project (Swift Package Manager setup).
+          if [ -d ios/App/App.xcworkspace ]; then
+            xcode-project build-ipa --workspace "ios/App/App.xcworkspace" --scheme "App"
+          else
+            xcode-project build-ipa --project "ios/App/App.xcodeproj" --scheme "App"
+          fi
+      - name: Verify the IPA signature
+        script: |
+          # ITMS-90035 (invalid signature) is only reported by Apple AFTER the
+          # upload, by which point a review slot has been spent. Check it here
+          # instead. Non-fatal on purpose: codesign objects to things that
+          # upload perfectly well, and a false failure here would block the
+          # only route there is to an iOS build.
+          set +e
+          IPA=$(ls family-portal/build/ios/ipa/*.ipa | head -1)
+          WORK=$(mktemp -d)
+          unzip -q "$IPA" -d "$WORK"
+          APP=$(ls -d "$WORK"/Payload/*.app | head -1)
+          echo "== Signed with =="
+          codesign -dvvv "$APP" 2>&1 | grep -iE "Authority|TeamIdentifier|^Identifier"
+          echo "== Verification =="
+          codesign --verify --strict --verbose=2 "$APP" 2>&1 \
+            || echo "WARNING: codesign verification failed - expect ITMS-90035 on upload"
+          rm -rf "$WORK"
+          set -e
+    artifacts:
+      - family-portal/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Sends the build to TestFlight automatically. submit_to_app_store is
+        # deliberately left off: a read-only wrapped site with no notifications
+        # is the shape Apple refuses under Guideline 4.2, so this app needs
+        # more than a shell before it goes anywhere near review.
+        submit_to_testflight: true
