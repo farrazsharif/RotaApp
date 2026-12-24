@@ -247,11 +247,37 @@ export default function Reports() {
     return s;
   };
   const fmtDate = (d?: string) => (d ? format(parseISO(d), 'dd/MM/yyyy') : '');
+  // Which column the client database is ordered by. Name ascending is the
+  // default because that is how the report has always read, and how somebody
+  // looking a person up expects to find them.
+  const [clientSort, setClientSort] = useState<{ key: 'name' | 'start'; dir: 'asc' | 'desc' }>({ key: 'name', dir: 'asc' });
+  const toggleClientSort = (key: 'name' | 'start') =>
+    setClientSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
+
+
+  // A start date that is missing or unreadable, as a number, or null. Null is
+  // not zero on purpose: treating "not recorded" as 1970 would file those
+  // clients at one end of the list as though that were their real start date.
+  const startTime = (su: { serviceStartDate?: string | null }): number | null => {
+    if (!su.serviceStartDate) return null;
+    const t = new Date(su.serviceStartDate).getTime();
+    return Number.isNaN(t) ? null : t;
+  };
+
   const clientRows = activeServiceUsers
     .filter((su) => su.status !== 'DISCHARGED' && su.status !== 'DECEASED')
     .filter((su) => siteFilter.length === 0 || (su.siteId && siteFilter.includes(su.siteId)))
     .filter((su) => !term || `${su.firstName} ${su.lastName}`.toLowerCase().includes(term))
-    .sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`));
+    .sort((a, b) => {
+      if (clientSort.key === 'name') return byName(a, b) * (clientSort.dir === 'asc' ? 1 : -1);
+      const ta = startTime(a);
+      const tb = startTime(b);
+      // Clients with no start date recorded sit at the bottom whichever way
+      // the column points. Flipping them to the top of a descending list would
+      // read as the newest packages, which is the opposite of what is known.
+      if (ta === null || tb === null) return ta === tb ? byName(a, b) : ta === null ? 1 : -1;
+      return ta === tb ? byName(a, b) : (ta - tb) * (clientSort.dir === 'asc' ? 1 : -1);
+    });
   const clientTotalHours = clientRows.reduce((sum, su) => sum + (Number(su.contractedWeeklyHours) || 0), 0);
   const clientDbSiteLabel = siteFilter.length === 1 ? (sites.find((s) => s.id === siteFilter[0])?.name || '') : siteFilter.length ? `${siteFilter.length} Locations` : 'All Locations';
 
@@ -657,14 +683,22 @@ export default function Reports() {
               <thead>
                 <tr className="bg-gray-50 text-left text-xs text-gray-500">
                   <th className="px-3 py-2">Package ID</th>
-                  <th className="px-3 py-2">Name</th>
+                  <th className="px-3 py-2">
+                    <button type="button" onClick={() => toggleClientSort('name')} className="inline-flex items-center gap-1 hover:text-gray-700">
+                      Name{clientSort.key === 'name' && <span aria-hidden>{clientSort.dir === 'asc' ? '\u2191' : '\u2193'}</span>}
+                    </button>
+                  </th>
                   <th className="px-3 py-2">DOB</th>
                   <th className="px-3 py-2">Address</th>
                   <th className="px-3 py-2">Contact No</th>
                   <th className="px-3 py-2">Activity</th>
                   <th className="px-3 py-2 text-right">Planned Hrs/Wk</th>
                   <th className="px-3 py-2">Key Safe</th>
-                  <th className="px-3 py-2">Start Date</th>
+                  <th className="px-3 py-2">
+                    <button type="button" onClick={() => toggleClientSort('start')} className="inline-flex items-center gap-1 hover:text-gray-700">
+                      Start Date{clientSort.key === 'start' && <span aria-hidden>{clientSort.dir === 'asc' ? '\u2191' : '\u2193'}</span>}
+                    </button>
+                  </th>
                   <th className="px-3 py-2">End Date</th>
                 </tr>
               </thead>
