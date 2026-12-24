@@ -126,3 +126,73 @@ export async function staffInScope(user: ReqUser, targetUserId: string): Promise
   });
   return !!match;
 }
+
+// Is this carer actually working with this client, rather than merely in the
+// same branch? Used only by the shared-document reader, which is deliberately
+// stricter than serviceUserInScope: that helper is right for a medication
+// chart a carer may be sent to cover at short notice, and wrong for a folder
+// that can hold safeguarding and DoLS papers.
+//
+// A shift counts when it covers the client AND has this carer on it. Those are
+// two separate questions because of supported living: a house shift carries no
+// resident at all (exactly one of serviceUserId / siteId is set), its residents
+// hang off ShiftResidentSlot, and the carer may be recorded on the shift or on
+// one of its slots. Matching only on Shift.serviceUserId - which is what the
+// domiciliary-shaped version of this would do - would therefore find nothing
+// for a supported-living house, and every box the office ticked for those
+// residents would silently do nothing.
+//
+// The decision taken on this was house-level, not slot-level: any carer on the
+// house shift sees shared documents for every resident in that house, not only
+// the one whose slot they are filling. Staff cover a house across the day and
+// move between residents, so slot-level scoping would hide a document from
+// somebody actively supporting the person in front of them.
+//
+// Unpublished shifts do not count. A draft rota is manager-only until it is
+// published - shiftController hides them from a carer's own rota for exactly
+// that reason - so without this a document would open to a carer who has not
+// yet been told they have the visit.
+//
+// Cancelled visits do not count either. Shift.status is NOT NULL with a
+// default, so `not` has no nulls to skip here. There is no soft-delete on
+// Shift in this repo - shifts are removed outright - so no `deleted` to filter.
+export async function assignedToClient(userId: string, serviceUserId: string): Promise<boolean> {
+  const client = await prisma.serviceUser.findUnique({
+    where: { id: serviceUserId },
+    select: { siteId: true },
+  });
+  if (!client) return false;
+
+  // Which shifts count as covering this client.
+  const covers = [
+    // A 1:1 or domiciliary visit for them.
+    { serviceUserId },
+    // A house shift carrying a slot for them.
+    { residentSlots: { some: { serviceUserId } } },
+    // Any shift on the supported-living house they live in, slot or no slot.
+    // The office fills slots only for the residents who need a carer in that
+    // period, so a resident can have no slot on a shift that is nonetheless
+    // covering their home - and without this branch their ticks would quietly
+    // do nothing.
+    //
+    // `supportedLiving` is load-bearing, not decoration. A client's site is
+    // also their BRANCH for domiciliary care, so matching the site alone would
+    // let any carer working any visit in a branch reach every client in it.
+    ...(client.siteId ? [{ siteId: client.siteId, site: { supportedLiving: true } }] : []),
+  ];
+
+  const shift = await prisma.shift.findFirst({
+    where: {
+      published: true,
+      status: { not: 'CANCELLED' },
+      AND: [
+        { OR: covers },
+        // ...and this carer is on it: named, cover, or filling any slot. The
+        // same three the carer's own rota matches on.
+        { OR: [{ userId }, { coverCarers: { some: { id: userId } } }, { residentSlots: { some: { userId } } }] },
+      ],
+    },
+    select: { id: true },
+  });
+  return !!shift;
+}

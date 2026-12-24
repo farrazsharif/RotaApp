@@ -929,4 +929,15 @@ export async function ensureServiceUserColumns(prisma: any): Promise<void> {
   await prisma.$executeRawUnsafe(
     `ALTER TABLE "Company" ADD COLUMN IF NOT EXISTS "features" TEXT`,
   );
+
+  // Per-document sharing - see Document.visibleToCarers / visibleToFamily.
+  // NOT NULL DEFAULT false matters: every document already in the bucket must
+  // come out of this closed, so turning the feature on changes nothing anyone
+  // can see until the office chooses to.
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "Document" ADD COLUMN IF NOT EXISTS "visibleToCarers" BOOLEAN NOT NULL DEFAULT false`,
+  );
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "Document" ADD COLUMN IF NOT EXISTS "visibleToFamily" BOOLEAN NOT NULL DEFAULT false`,
+  );
 }

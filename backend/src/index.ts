@@ -43,7 +43,7 @@ import bankHolidayRoutes from './routes/bankHolidays';
 import paymentRoutes from './routes/payments';
 import billingRoutes from './routes/billing';
 import platformRoutes from './routes/platform';
-import documentRoutes from './routes/documents';
+import documentRoutes, { sharedRouter as sharedDocumentRoutes } from './routes/documents';
 import financialTransactionRoutes from './routes/financialTransactions';
 import supervisionRoutes from './routes/supervision';
 import noteRoutes from './routes/notes';
@@ -223,6 +223,9 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/billing', billingRoutes);
 app.use('/api/platform', platformRoutes);
 app.use('/api/documents', documentRoutes);
+// The carer-facing view of a client's shared documents. Family reach the same
+// handlers through /api/family instead - see routes/family.ts.
+app.use('/api/shared-documents', sharedDocumentRoutes);
 app.use('/api/financial-transactions', financialTransactionRoutes);
 app.use('/api/supervision', supervisionRoutes);
 app.use('/api/notes', noteRoutes);

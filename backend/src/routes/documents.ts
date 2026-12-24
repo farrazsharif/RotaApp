@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction, RequestHandler } from 'express
 import multer from 'multer';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { runWithCompany } from '../lib/tenantContext';
-import { documentConfig, listDocuments, uploadDocument, updateDocument, downloadDocument, deleteDocument } from '../controllers/documentController';
+import { documentConfig, listDocuments, uploadDocument, updateDocument, downloadDocument, deleteDocument, listSharedDocuments, downloadSharedDocument } from '../controllers/documentController';
 
 // Runs a handler inside the caller's company (tenant) scope and forwards any
 // async rejection to the error handler. Re-establishing the scope matters for
@@ -43,3 +43,17 @@ router.get('/:id/download', scoped(downloadDocument));
 router.delete('/:id', scoped(deleteDocument));
 
 export default router;
+
+// A SECOND router, mounted at /api/shared-documents, carrying only the two
+// read handlers a carer is allowed to reach. Separate from the router above on
+// purpose rather than as a tidy-up: everything on that one is gated on the
+// capability that governs the owner, and letting carers through it to reach a
+// client's shared file would open every colleague's DBS certificate in the same
+// move. The handlers decide from the stored document row, so this router needs
+// nothing beyond knowing who is asking.
+export const sharedRouter = Router();
+
+sharedRouter.use(authenticate);
+
+sharedRouter.get('/', scoped(listSharedDocuments));
+sharedRouter.get('/:id/download', scoped(downloadSharedDocument));

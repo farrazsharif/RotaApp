@@ -484,6 +484,13 @@ model Document {
   // (contracts, references, offer letters), which is most of them. Recorded by
   // hand on upload - nothing reads a date out of the file itself.
   expiresAt    DateTime?
+  // Shared outside the office, decided per document, both off until somebody
+  // ticks a box. Two flags and not one because carers and family are different
+  // audiences, and per document and not per category because the same client
+  // can hold two risk assessments that need opposite answers. Staff documents
+  // are never shared: these stay false on them whatever a form sends.
+  visibleToCarers Boolean @default(false)
+  visibleToFamily Boolean @default(false)
   fileName     String
   contentType  String
   size         Int
