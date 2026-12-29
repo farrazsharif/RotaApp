@@ -62,3 +62,14 @@ export function londonDayStart(date: unknown): Date {
 export function londonDayEnd(date: unknown): Date {
   return londonInstant(String(date).slice(0, 10), 23, 59, 59, 999);
 }
+
+// Minutes since midnight on the London wall clock.
+//
+// For comparing against a stored "HH:MM" visit time, which is a UK wall-clock
+// time with no zone on it. Reading the server's own clock instead works only
+// while the server is on GMT: through BST it is an hour behind London, so a
+// visit 20 minutes late looked 40 minutes early.
+export function londonMinutesOfDay(at: Date): number {
+  const parts = Object.fromEntries(formatter.formatToParts(at).map((p) => [p.type, p.value]));
+  return (Number(parts.hour) % 24) * 60 + Number(parts.minute);
+}

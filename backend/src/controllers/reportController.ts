@@ -8,7 +8,7 @@ import {
   carersForResident, siteWhere, clientWhere, carerWhere, shiftCarerInclude,
   shiftCarerIncludeWithRates,
 } from '../lib/shiftCarers';
-import { londonDayStart, londonDayEnd } from '../lib/londonTime';
+import { londonDayStart, londonDayEnd, londonMinutesOfDay } from '../lib/londonTime';
 import { dropAwayDoses } from '../lib/awayDoses';
 
 function hoursWorked(clockIn: Date, clockOut: Date | null) {
@@ -585,35 +585,49 @@ export async function lateCheckinsList(req: AuthRequest, res: Response) {
   todayEnd.setUTCDate(todayEnd.getUTCDate() + 1);
 
   const shifts = await prisma.shift.findMany({
-    where: { date: { gte: todayStart, lt: todayEnd }, status: 'SCHEDULED', userId: { not: null }, ...relatedServiceUserScopeWhere(req.user) },
+    // No userId filter: a Supported Living house visit keeps its carers in
+    // resident slots and would be excluded by one, which is why these never
+    // reached the page. Unstaffed visits are dropped below instead, by the
+    // same staffing rule the tile counts with - otherwise the number on the
+    // dashboard and the rows on this page disagree.
+    where: { date: { gte: todayStart, lt: todayEnd }, status: 'SCHEDULED', ...relatedServiceUserScopeWhere(req.user) },
     include: {
       user: { select: { firstName: true, lastName: true } },
       coverCarers: { select: { firstName: true, lastName: true } },
       serviceUser: { select: { firstName: true, lastName: true, phone: true } },
+      site: { select: { name: true } },
+      residentSlots: { select: { userId: true, startTime: true, user: { select: { firstName: true, lastName: true } } } },
       clockRecords: { select: { id: true } },
     },
     orderBy: { startTime: 'asc' },
   });
 
-  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const nowMins = londonMinutesOfDay(now);
   const rows = shifts
     .filter((s) => {
+      if (staffing(s).assigned === 0) return false; // nobody on it: unassigned, not late
       if (s.clockRecords.length > 0) return false; // someone clocked in
-      const [h, m] = s.startTime.split(':').map(Number);
-      return nowMins - (h * 60 + m) >= 15;
+      const start = expectedStartMins(s);
+      return start != null && nowMins - start >= 15;
     })
     .map((s) => {
-      const [h, m] = s.startTime.split(':').map(Number);
-      const carers = [s.user, ...s.coverCarers].filter(Boolean).map((c) => `${c!.firstName} ${c!.lastName}`);
+      const start = expectedStartMins(s)!;
+      // A house visit names the carers in its slots, and is identified by the
+      // house rather than by one resident - there is more than one.
+      const carers = s.siteId
+        ? s.residentSlots.filter((sl) => sl.user).map((sl) => `${sl.user!.firstName} ${sl.user!.lastName}`)
+        : [s.user, ...s.coverCarers].filter(Boolean).map((c) => `${c!.firstName} ${c!.lastName}`);
       return {
         id: s.id,
         startTime: s.startTime,
         endTime: s.endTime,
         visitName: s.visitName,
-        serviceUserName: s.serviceUser ? `${s.serviceUser.firstName} ${s.serviceUser.lastName}` : 'Unknown',
+        serviceUserName: s.siteId
+          ? s.site?.name || 'House visit'
+          : s.serviceUser ? `${s.serviceUser.firstName} ${s.serviceUser.lastName}` : 'Unknown',
         serviceUserPhone: s.serviceUser?.phone ?? null,
-        carers,
-        minutesLate: nowMins - (h * 60 + m),
+        carers: Array.from(new Set(carers)),
+        minutesLate: nowMins - start,
       };
     });
 
@@ -865,8 +879,8 @@ type StaffingShift = {
   userId?: string | null;
   siteId?: string | null;
   cover?: number | null;
-  coverCarers?: { id: string }[];
-  residentSlots?: { userId: string | null }[];
+  coverCarers?: unknown[];
+  residentSlots?: { userId: string | null; startTime?: string | null }[];
 };
 function staffing(s: StaffingShift): { assigned: number; needed: number } {
   if (s.siteId) {
@@ -874,6 +888,29 @@ function staffing(s: StaffingShift): { assigned: number; needed: number } {
     return { assigned: slots.filter((sl) => sl.userId).length, needed: slots.length };
   }
   return { assigned: (s.userId ? 1 : 0) + (s.coverCarers?.length ?? 0), needed: s.cover || 1 };
+}
+
+function parseMins(hhmm: string | null | undefined): number | null {
+  if (!hhmm) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+}
+
+// When somebody should first be on site, for judging lateness.
+//
+// A house is covered across the day by carers on staggered slot times (7-3 and
+// 2-10 on the same house), so measuring the whole visit from its own start
+// would call the afternoon carer late from quarter past seven. Take the
+// earliest FILLED slot instead: the house is late when nobody has turned up
+// for the first slot that should already have started. Null means there is
+// nothing to be late for.
+function expectedStartMins(s: StaffingShift & { startTime: string }): number | null {
+  const base = parseMins(s.startTime);
+  if (!s.siteId) return base;
+  const filled = (s.residentSlots ?? []).filter((sl) => sl.userId);
+  if (filled.length === 0) return null;
+  const mins = filled.map((sl) => parseMins(sl.startTime) ?? base).filter((m): m is number => m != null);
+  return mins.length ? Math.min(...mins) : base;
 }
 
 export async function dashboardStats(req: AuthRequest, res: Response) {
@@ -898,7 +935,7 @@ export async function dashboardStats(req: AuthRequest, res: Response) {
     prisma.user.count({ where: { active: true, role: 'EMPLOYEE', ...employeeSiteFilter } }),
     prisma.timeOffRequest.count({ where: { status: 'PENDING', ...staffScope } }),
     prisma.shift.findMany({ where: { date: { gte: weekStart, lt: weekEndExcl }, status: { not: 'CANCELLED' }, ...suScope }, select: { date: true, userId: true, siteId: true, cover: true, coverCarers: { select: { id: true } }, residentSlots: { select: { userId: true } } } }),
-    prisma.shift.findMany({ where: { date: { gte: todayStart, lt: todayEnd }, status: { not: 'CANCELLED' }, ...suScope }, select: { id: true, startTime: true, userId: true, status: true, siteId: true, cover: true, coverCarers: { select: { id: true } }, residentSlots: { select: { userId: true } } } }),
+    prisma.shift.findMany({ where: { date: { gte: todayStart, lt: todayEnd }, status: { not: 'CANCELLED' }, ...suScope }, select: { id: true, startTime: true, userId: true, status: true, siteId: true, cover: true, coverCarers: { select: { id: true } }, residentSlots: { select: { userId: true, startTime: true } } } }),
     prisma.clockRecord.findMany({ where: { clockIn: { gte: todayStart } }, select: { shiftId: true } }),
     prisma.medAdministration.findMany({ where: { status: 'MISSED', scheduledFor: { gte: todayStart, lt: todayEnd }, ...suScope }, select: { serviceUserId: true, scheduledFor: true } }),
     // Tile and the Expiring compliance page share one list - see expiringComplianceRows.
@@ -940,14 +977,24 @@ export async function dashboardStats(req: AuthRequest, res: Response) {
   // under a heading that reads "Unassigned".
   const unassignedToday = todayShifts.filter((s) => staffing(s).assigned === 0).length;
 
-  // Late/missed: an assigned, still-scheduled visit whose start passed 15+ mins
+  // Late/missed: a staffed, still-scheduled visit whose start passed 15+ mins
   // ago with no clock-in yet.
+  //
+  // "Staffed" is the full staffing rule, not userId. A Supported Living house
+  // visit keeps its carers in resident slots, so testing userId skipped every
+  // one of them: a house visit nobody turned up to was never flagged. A visit
+  // with nobody on it at all is still skipped - that is not a late carer, it
+  // is an unassigned visit, and it has its own tile.
+  //
+  // One clock-in clears the whole visit, so a house visit where one of three
+  // carers has arrived does not show here. That matches how the tile has
+  // always treated a double-up and is not made worse by counting slots.
   const clockedShiftIds = new Set(todayClock.map((c) => c.shiftId).filter(Boolean) as string[]);
-  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const nowMins = londonMinutesOfDay(now);
   const lateCheckins = todayShifts.filter((s) => {
-    if (!s.userId || s.status !== 'SCHEDULED' || clockedShiftIds.has(s.id)) return false;
-    const [h, m] = s.startTime.split(':').map(Number);
-    return nowMins - (h * 60 + m) >= 15;
+    if (staffing(s).assigned === 0 || s.status !== 'SCHEDULED' || clockedShiftIds.has(s.id)) return false;
+    const start = expectedStartMins(s);
+    return start != null && nowMins - start >= 15;
   }).length;
 
   res.json({
