@@ -10,6 +10,7 @@ import { medicationsApi } from '../api/medications';
 import { PSP_SECTIONS, itemKey } from '../lib/servicePlanSchema';
 import type { PspItem, PspSection } from '../lib/servicePlanSchema';
 import { riskAssessmentsApi } from '../api/riskAssessments';
+import { sharedDocumentsApi } from '../api/sharedDocuments';
 import { RA_FORMS, RA_TYPES, keyForRaItem, scoreBand } from '../lib/riskAssessmentSchema';
 import type { RiskVal, HazardVal, YesNoVal } from '../lib/riskAssessmentSchema';
 import { formatTime12h } from '../lib/time';
@@ -17,7 +18,7 @@ import { mapsUrl } from '../lib/maps';
 import { allergyRecorded, hasAllergies, dnacprLabel, parseComms, commsLabel } from '../lib/clientSafety';
 import { useAuth } from '../contexts/AuthContext';
 
-type Tab = 'info' | 'care' | 'service' | 'emar' | 'risk';
+type Tab = 'info' | 'care' | 'service' | 'emar' | 'risk' | 'docs';
 
 const RISK_LEVEL: Record<string, { label: string; cls: string }> = {
   LOW: { label: 'Low', cls: 'text-green-700 bg-green-100' },
@@ -94,6 +95,21 @@ export default function ServiceUserDetail() {
     enabled: !!id && tab === 'care',
   });
 
+  // Fetched only while the tab is open, and never written to the offline
+  // cache - see NEVER_PERSIST in main.tsx. These are support plans and
+  // assessments, and the offline store is unencrypted localStorage on a phone
+  // that gets shared and gets lost.
+  //
+  // retry: false so a backend that cannot answer falls straight through to the
+  // empty state instead of hammering the endpoint from a carer's data plan.
+  const { data: sharedDocs, isLoading: docsLoading } = useQuery({
+    queryKey: ['shared-documents', id],
+    queryFn: () => sharedDocumentsApi.list(id!),
+    enabled: !!id && tab === 'docs',
+    gcTime: 0,
+    retry: false,
+  });
+
   const { data: servicePlan } = useQuery({
     queryKey: ['service-plan', id],
     queryFn: () => servicePlansApi.get(id!),
@@ -143,6 +159,22 @@ export default function ServiceUserDetail() {
 
   const currentSection = PSP_SECTIONS.find((s) => s.id === pspSection)!;
 
+  async function openSharedDoc(docId: string) {
+    // Open the tab synchronously, inside the tap, or a pop-up blocker kills it
+    // the moment we await the signed link. Passing 'noopener' makes
+    // window.open return null, so the opener is cleared by hand instead.
+    const win = window.open('', '_blank');
+    if (win) win.opener = null;
+    try {
+      const url = await sharedDocumentsApi.downloadUrl(docId);
+      if (win) win.location.href = url;
+      else window.open(url, '_blank');
+    } catch {
+      win?.close();
+      alert('Could not open that document. Check your signal and try again.');
+    }
+  }
+
   // Risk assessments are a Caremid feature; a backend without them has no
   // route to serve one, so the tab goes rather than opening onto an error.
   const tabs: { key: Tab; label: string }[] = [
@@ -151,6 +183,7 @@ export default function ServiceUserDetail() {
     { key: 'service', label: 'Service Plan' },
     ...(features.riskAssessments ? [{ key: 'risk' as Tab, label: 'Risk' }] : []),
     { key: 'emar', label: 'eMAR' },
+    { key: 'docs', label: 'Documents' },
   ];
 
   return (
@@ -540,6 +573,35 @@ export default function ServiceUserDetail() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {tab === 'docs' && (
+          <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-200">
+            <h3 className="font-semibold text-gray-800 text-sm mb-2">Shared documents</h3>
+            {docsLoading ? (
+              <p className="text-sm text-gray-400">Loading…</p>
+            ) : !sharedDocs?.length ? (
+              <p className="text-sm text-gray-400">The office has not shared any documents for this client.</p>
+            ) : (
+              <div className="space-y-2">
+                {sharedDocs.map((d) => (
+                  <button
+                    key={d.id}
+                    onClick={() => openSharedDoc(d.id)}
+                    className="w-full text-left border border-gray-100 rounded-lg p-2.5 active:bg-gray-50"
+                  >
+                    <p className="text-sm font-medium text-gray-800 break-all">{d.fileName}</p>
+                    <p className="text-xs text-gray-500">
+                      {d.category || 'Uncategorised'} · {format(new Date(d.createdAt), 'd MMM yyyy')}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="text-xs text-gray-400 mt-3">
+              Needs a signal. Documents are not saved on the phone.
+            </p>
           </div>
         )}
       </div>

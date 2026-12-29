@@ -51,7 +51,14 @@ const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000
 // today's visits, the visit they are on, its meds and the client's recent
 // logs. The 8-week rota is a planning view - useful, but not worth losing the
 // lot for.
-const NEVER_PERSIST = new Set(['my-shifts'])
+// Query keys whose data must never reach localStorage.
+//
+// The persister writes the whole cache keyed on the FIRST element of the query
+// key, so adding a key here is the only thing that keeps it off the disk -
+// gcTime: 0 does not, because the write happens while the query is still live.
+// 'shared-documents' is here because those are support plans and assessments
+// for real people, on a phone that gets shared and gets lost.
+const NEVER_PERSIST = new Set(['my-shifts', 'shared-documents'])
 
 // A quota failure must degrade, not throw: losing one write is survivable,
 // taking the app down on a cache write is not.
