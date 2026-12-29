@@ -851,6 +851,31 @@ export async function expiringComplianceList(req: AuthRequest, res: Response) {
   res.json(await expiringComplianceRows(req.user));
 }
 
+// How many carers are actually named on a visit, and how many it needs.
+//
+// A Supported Living house visit carries its carers in resident slots - one
+// slot per required carer per resident - and leaves userId and coverCarers
+// empty. A domiciliary visit can also be staffed entirely by cover carers with
+// no primary carer. Counting userId alone therefore reports fully staffed
+// visits as unassigned, which is what the dashboard used to do.
+//
+// Same rule as the MCP server's staffing() in mcp-server/src/tools/shifts.ts;
+// if one changes, change both.
+type StaffingShift = {
+  userId?: string | null;
+  siteId?: string | null;
+  cover?: number | null;
+  coverCarers?: { id: string }[];
+  residentSlots?: { userId: string | null }[];
+};
+function staffing(s: StaffingShift): { assigned: number; needed: number } {
+  if (s.siteId) {
+    const slots = s.residentSlots ?? [];
+    return { assigned: slots.filter((sl) => sl.userId).length, needed: slots.length };
+  }
+  return { assigned: (s.userId ? 1 : 0) + (s.coverCarers?.length ?? 0), needed: s.cover || 1 };
+}
+
 export async function dashboardStats(req: AuthRequest, res: Response) {
   const now = new Date();
   // Anchor day maths to UTC — shift dates are stored at UTC midnight, so
@@ -872,8 +897,8 @@ export async function dashboardStats(req: AuthRequest, res: Response) {
   const [totalEmployees, pendingTimeOff, weekShifts, todayShifts, todayClock, missedMedRows, complianceRows, openIncidents] = await Promise.all([
     prisma.user.count({ where: { active: true, role: 'EMPLOYEE', ...employeeSiteFilter } }),
     prisma.timeOffRequest.count({ where: { status: 'PENDING', ...staffScope } }),
-    prisma.shift.findMany({ where: { date: { gte: weekStart, lt: weekEndExcl }, status: { not: 'CANCELLED' }, ...suScope }, select: { date: true, userId: true } }),
-    prisma.shift.findMany({ where: { date: { gte: todayStart, lt: todayEnd }, status: { not: 'CANCELLED' }, ...suScope }, select: { id: true, startTime: true, userId: true, status: true } }),
+    prisma.shift.findMany({ where: { date: { gte: weekStart, lt: weekEndExcl }, status: { not: 'CANCELLED' }, ...suScope }, select: { date: true, userId: true, siteId: true, cover: true, coverCarers: { select: { id: true } }, residentSlots: { select: { userId: true } } } }),
+    prisma.shift.findMany({ where: { date: { gte: todayStart, lt: todayEnd }, status: { not: 'CANCELLED' }, ...suScope }, select: { id: true, startTime: true, userId: true, status: true, siteId: true, cover: true, coverCarers: { select: { id: true } }, residentSlots: { select: { userId: true } } } }),
     prisma.clockRecord.findMany({ where: { clockIn: { gte: todayStart } }, select: { shiftId: true } }),
     prisma.medAdministration.findMany({ where: { status: 'MISSED', scheduledFor: { gte: todayStart, lt: todayEnd }, ...suScope }, select: { serviceUserId: true, scheduledFor: true } }),
     // Tile and the Expiring compliance page share one list - see expiringComplianceRows.
@@ -905,12 +930,15 @@ export async function dashboardStats(req: AuthRequest, res: Response) {
     day.setUTCDate(day.getUTCDate() + i);
     const dayStr = day.toISOString().slice(0, 10);
     const forDay = weekShifts.filter((s) => s.date.toISOString().slice(0, 10) === dayStr);
-    const filled = forDay.filter((s) => s.userId).length;
+    const filled = forDay.filter((s) => staffing(s).assigned > 0).length;
     return { day: label, date: dayStr, total: forDay.length, filled, pct: forDay.length ? Math.round((filled / forDay.length) * 100) : 100 };
   });
 
   const visitsToday = { total: todayShifts.length, completed: todayShifts.filter((s) => s.status === 'COMPLETED').length };
-  const unassignedToday = todayShifts.filter((s) => !s.userId).length;
+  // Nobody on it at all, which is what the tile says. A visit that is merely
+  // short of a carer is a different thing and belongs on the schedule, not
+  // under a heading that reads "Unassigned".
+  const unassignedToday = todayShifts.filter((s) => staffing(s).assigned === 0).length;
 
   // Late/missed: an assigned, still-scheduled visit whose start passed 15+ mins
   // ago with no clock-in yet.
