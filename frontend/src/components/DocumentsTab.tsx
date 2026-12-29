@@ -51,6 +51,12 @@ export default function DocumentsTab({ ownerType, ownerId, canManage }: { ownerT
   const [customCategory, setCustomCategory] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [uploadExpiry, setUploadExpiry] = useState('');
+  // Who the file being uploaded should be visible to. Both start off and are
+  // put back to off after every upload: sharing is never sticky, because the
+  // next document is a fresh decision and inheriting the last one is how
+  // something private gets shared by accident.
+  const [shareCarers, setShareCarers] = useState(false);
+  const [shareFamily, setShareFamily] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   // Editing the expiry of a document already uploaded - everything stored
@@ -72,12 +78,22 @@ export default function DocumentsTab({ ownerType, ownerId, canManage }: { ownerT
   // certificate in front of them may not have been given a date.
   const expiryExpected = !!category && EXPIRES[ownerType].includes(category);
 
+  // This component is shared between client files and staff files. Only a
+  // client's documents can be shared: a DBS certificate or a passport has no
+  // audience outside the office, and the server refuses to set the flags on a
+  // staff file, so offering the boxes there would only produce an error.
+  const canShare = ownerType === 'SERVICE_USER';
+
   const uploadMut = useMutation({
-    mutationFn: () => documentsApi.upload(ownerType, ownerId, file!, effectiveCategory, uploadExpiry || undefined),
+    mutationFn: () => documentsApi.upload(
+      ownerType, ownerId, file!, effectiveCategory, uploadExpiry || undefined,
+      canShare ? { visibleToCarers: shareCarers, visibleToFamily: shareFamily } : undefined,
+    ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['documents', ownerType, ownerId] });
       if (ownerType === 'USER') qc.invalidateQueries({ queryKey: ['user-compliance', ownerId] });
       setFile(null); setCategory(''); setCustomCategory(''); setUploadExpiry(''); setError(null);
+      setShareCarers(false); setShareFamily(false);
       if (fileRef.current) fileRef.current.value = '';
     },
     onError: (e: unknown) => {
@@ -94,6 +110,13 @@ export default function DocumentsTab({ ownerType, ownerId, canManage }: { ownerT
       setEditingExpiryId(null);
     },
     onError: () => setError('Could not save that expiry date.'),
+  });
+
+  const sharingMut = useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: { visibleToCarers?: boolean; visibleToFamily?: boolean } }) =>
+      documentsApi.setSharing(id, patch),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['documents', ownerType, ownerId] }),
+    onError: () => setError('Could not change who that document is shared with.'),
   });
 
   const deleteMut = useMutation({
@@ -200,6 +223,7 @@ export default function DocumentsTab({ ownerType, ownerId, canManage }: { ownerT
                 <th className="text-left p-2.5 font-medium">Name</th>
                 <th className="text-left p-2.5 font-medium">Category</th>
                 <th className="text-left p-2.5 font-medium">Expires</th>
+                {canShare && <th className="text-left p-2.5 font-medium">Shared with</th>}
                 <th className="text-left p-2.5 font-medium">Size</th>
                 <th className="text-left p-2.5 font-medium">Uploaded</th>
                 <th className="text-right p-2.5 font-medium">Actions</th>
@@ -211,6 +235,32 @@ export default function DocumentsTab({ ownerType, ownerId, canManage }: { ownerT
                   <td className="p-2.5 text-gray-900 break-all">{d.fileName}</td>
                   <td className="p-2.5">{d.category ? <span className="badge-gray badge">{d.category}</span> : <span className="text-gray-400">—</span>}</td>
                   <td className="p-2.5"><ExpiryCell d={d} /></td>
+                  {canShare && (
+                    <td className="p-2.5 whitespace-nowrap">
+                      <span className="inline-flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-gray-700">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4"
+                            checked={d.visibleToCarers}
+                            disabled={!canManage || sharingMut.isPending}
+                            onChange={(e) => sharingMut.mutate({ id: d.id, patch: { visibleToCarers: e.target.checked } })}
+                          />
+                          Carers
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-xs text-gray-700">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4"
+                            checked={d.visibleToFamily}
+                            disabled={!canManage || sharingMut.isPending}
+                            onChange={(e) => sharingMut.mutate({ id: d.id, patch: { visibleToFamily: e.target.checked } })}
+                          />
+                          Family
+                        </label>
+                      </span>
+                    </td>
+                  )}
                   <td className="p-2.5 text-gray-600 whitespace-nowrap">{fmtSize(d.size)}</td>
                   <td className="p-2.5 text-gray-600 whitespace-nowrap">{format(new Date(d.createdAt), 'dd MMM yyyy')}</td>
                   <td className="p-2.5 text-right whitespace-nowrap">
@@ -273,6 +323,22 @@ export default function DocumentsTab({ ownerType, ownerId, canManage }: { ownerT
               </p>
             </div>
           </div>
+          {canShare && (
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+              <p className="text-sm font-medium text-gray-900">Who can see this document?</p>
+              <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2">
+                <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+                  <input type="checkbox" className="h-4 w-4" checked={shareCarers} onChange={(e) => setShareCarers(e.target.checked)} />
+                  Carers who visit this client
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+                  <input type="checkbox" className="h-4 w-4" checked={shareFamily} onChange={(e) => setShareFamily(e.target.checked)} />
+                  Family on the care circle
+                </label>
+              </div>
+              <p className="text-xs text-gray-500 mt-2">Leave both unticked and only the office sees it. You can change this later.</p>
+            </div>
+          )}
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex justify-end">
             <button className="btn-primary btn" disabled={!file || uploadMut.isPending} onClick={() => uploadMut.mutate()}>
