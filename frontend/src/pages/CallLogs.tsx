@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { callLogsApi } from '../api/callLogs';
 import { serviceUsersApi } from '../api/serviceUsers';
 import { shiftsApi } from '../api/shifts';
-import { useAuth } from '../contexts/AuthContext';
+import { usePermissions } from '../hooks/usePermissions';
 import { CallLog, CallLogSignature, Shift } from '../types';
 import { format, startOfWeek, endOfWeek, subWeeks, subDays } from 'date-fns';
 import { formatTime12h } from '../lib/time';
@@ -81,7 +81,14 @@ function durationLabel(clockIn: string, clockOut?: string): string | null {
 }
 
 export default function CallLogs() {
-  const { isAdmin } = useAuth();
+  // Editing and deleting a call log is governed by the 'edit_call_logs'
+  // capability, which is what the server checks. This used to read isAdmin -
+  // the raw base account type - so the buttons appeared for a full admin and
+  // for nobody else. Granting the capability to a coordinator therefore did
+  // nothing visible: the permission was real and the server would have allowed
+  // the edit, but the screen never offered the button.
+  const { can } = usePermissions();
+  const canEditLogs = can('edit_call_logs');
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [serviceUserId, setServiceUserId] = useState('');
@@ -421,7 +428,7 @@ export default function CallLogs() {
                 </p>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-gray-500">{format(new Date(log.createdAt), 'EEE dd MMM yyyy, h:mm a')}</span>
-                  {isAdmin && editingId !== log.id && (
+                  {canEditLogs && editingId !== log.id && (
                     <>
                       <button
                         className="text-xs text-blue-600 hover:underline"
