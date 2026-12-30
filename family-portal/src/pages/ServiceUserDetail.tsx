@@ -7,8 +7,9 @@ import { serviceUsersApi } from '../api/serviceUsers';
 import { carePlansApi } from '../api/carePlans';
 import { callLogsApi } from '../api/callLogs';
 import { medicationsApi } from '../api/medications';
+import { sharedDocumentsApi } from '../api/sharedDocuments';
 
-type Tab = 'info' | 'care' | 'logs' | 'emar';
+type Tab = 'info' | 'care' | 'logs' | 'emar' | 'docs';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 const SLOTS = [
@@ -58,6 +59,19 @@ export default function ServiceUserDetail() {
     enabled: !!id && (tab === 'logs' || tab === 'info'),
   });
 
+  // Only while the tab is open, and never kept: these are care documents
+  // about a relative, read on a shared family device.
+  //
+  // retry: false so a backend that cannot answer falls through to the empty
+  // state once rather than retrying behind the scenes.
+  const { data: sharedDocs, isLoading: docsLoading } = useQuery({
+    queryKey: ['shared-documents', id],
+    queryFn: () => sharedDocumentsApi.list(id!),
+    enabled: !!id && tab === 'docs',
+    gcTime: 0,
+    retry: false,
+  });
+
   const { data: medications = [] } = useQuery({
     queryKey: ['medications', id],
     queryFn: () => medicationsApi.list(id!),
@@ -101,12 +115,31 @@ export default function ServiceUserDetail() {
     .filter((a) => isToday(new Date(a.scheduledFor)))
     .sort((a, b) => new Date(a.scheduledFor).getTime() - new Date(b.scheduledFor).getTime());
 
+  async function openSharedDoc(docId: string) {
+    // Open the tab synchronously, inside the tap, or a pop-up blocker kills it
+    // the moment we await the signed link. Passing 'noopener' makes
+    // window.open return null, so the opener is cleared by hand instead.
+    const win = window.open('', '_blank');
+    if (win) win.opener = null;
+    try {
+      const url = await sharedDocumentsApi.downloadUrl(docId);
+      if (win) win.location.href = url;
+      else window.open(url, '_blank');
+    } catch {
+      win?.close();
+      alert('Could not open that document. Check your connection and try again.');
+    }
+  }
+
   // Carer-app-style bottom navigation, in the requested order.
   const navItems: { key: Tab; label: string; icon: string }[] = [
     { key: 'info', label: 'Today', icon: '📅' },
     { key: 'emar', label: 'eMAR', icon: '💊' },
     { key: 'care', label: 'Care Plan', icon: '📋' },
     { key: 'logs', label: 'Logs', icon: '🕑' },
+    // 'Docs', not 'Documents': this is a five-item bottom nav and the full
+    // word runs to the edge of a 320px phone. The panel says it in full.
+    { key: 'docs', label: 'Docs', icon: '📄' },
   ];
 
   return (
@@ -290,6 +323,35 @@ export default function ServiceUserDetail() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {tab === 'docs' && (
+          <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-200">
+            <h3 className="font-semibold text-gray-800 text-sm mb-2">Shared documents</h3>
+            {docsLoading ? (
+              <p className="text-sm text-gray-400">Loading…</p>
+            ) : !sharedDocs?.length ? (
+              <p className="text-sm text-gray-400">The office has not shared any documents yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {sharedDocs.map((d) => (
+                  <button
+                    key={d.id}
+                    onClick={() => openSharedDoc(d.id)}
+                    className="w-full text-left border border-gray-100 rounded-lg p-2.5 active:bg-gray-50"
+                  >
+                    <p className="text-sm font-medium text-gray-800 break-all">{d.fileName}</p>
+                    <p className="text-xs text-gray-500">
+                      {d.category || 'Uncategorised'} · {format(new Date(d.createdAt), 'd MMM yyyy')}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="text-xs text-gray-400 mt-3">
+              Documents open in a new tab and are not saved on this device.
+            </p>
           </div>
         )}
       </div>
